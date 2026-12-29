@@ -1,6 +1,8 @@
 local EmitUtils = {}
 
 -- Constants
+EmitUtils.MIN_REPEAT_DELAY = 0.1
+
 local PATH_PREVIEW_FOLDER_NAME = "EffectDesignerSuitePathPreview"
 
 -- Services
@@ -791,11 +793,7 @@ function EmitUtils:EnableRepeatEmit()
 
     RepeatEmitConnection = RunService.Heartbeat:Connect(function()
         local Delta = os.clock() - LastEmit
-        local RepeatEmitDelay = States.RepeatEmitDelay:Get()
-
-        if RepeatEmitDelay <= 0 then
-            return
-        end
+        local RepeatEmitDelay = math.max(States.RepeatEmitDelay:Get(), EmitUtils.MIN_REPEAT_DELAY)
 
         if Delta < RepeatEmitDelay then
             return

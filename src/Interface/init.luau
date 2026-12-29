@@ -21,11 +21,17 @@ function Interface:Init(scope : any) : {[string] : DockWidgetPluginGui}
     CurveEditor.Create(scope, Session)
     ColorSequence.Create(scope, Session, Selection)
 
-    return {
-        Core = Core.Create(scope, Session, Selection),
-        Editing = Editing.Create(scope),
+    local Tools = {
+        Editing = Editing.Create(scope, Selection),
         Advanced = Advanced.Create(scope, Selection),
         Presets = Presets.Create(scope, Selection),
+    }
+
+    return {
+        Core = Core.Create(scope, Session, Selection, Tools),
+        Editing = Tools.Editing,
+        Advanced = Tools.Advanced,
+        Presets = Tools.Presets,
     }
 end
 

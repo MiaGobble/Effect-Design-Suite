@@ -96,6 +96,12 @@ function VfxApiInjection.EnsureSharedModules(binFolder : any)
     return Container
 end
 
+function VfxApiInjection.IsEnabled() : boolean
+    local StarterPlayerScripts = game:GetService("StarterPlayer").StarterPlayerScripts
+
+    return StarterPlayerScripts:FindFirstChild(CLIENT_SCRIPT_NAME) ~= nil and game:GetService("ServerScriptService"):FindFirstChild(SERVER_SCRIPT_NAME) ~= nil
+end
+
 function VfxApiInjection.Enable(binFolder : Instance)
     local StarterPlayer = game:GetService("StarterPlayer")
     local ServerScriptService = game:GetService("ServerScriptService")

@@ -17,7 +17,7 @@ type Editor = {
 }
 
 -- Constants
-const TITLE_SCALE = 0.32
+const TITLE_SCALE = 0.42
 const BUTTONS_WIDTH = 56
 const EDITOR_SIZE = UDim2.new(1, -BUTTONS_WIDTH, 1, 0)
 const DRAG_HANDLE = "↔"
@@ -189,14 +189,12 @@ local function CreateNumberEditor(row : RowInfo) : Editor
     }
 end
 
-local function CreateVectorEditor(row : RowInfo, value : any) : Editor
-    local IsStacked = typeof(value) == "Vector3"
-
+local function CreateVectorEditor(row : RowInfo) : Editor
     return {
-        IsStacked = IsStacked,
+        IsStacked = true,
 
         Object = row.Scope:VectorInput({
-            Size = if IsStacked then UDim2.new(1, 0, 0, 30) else EDITOR_SIZE,
+            Size = UDim2.new(1, 0, 0, 30),
             Value = BindValue(row),
         }),
     }
@@ -311,7 +309,29 @@ local function GetEditorCreator(instance : Instance, property : string, value : 
     return VALUE_EDITORS[typeof(value)] or CreateTextEditor
 end
 
-local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, paste : (value : any) -> ()) : Frame
+local function MatchesSearch(title : string, searchText : string) : boolean
+    return title:lower():find(searchText:lower(), 1, true) ~= nil
+end
+
+local function CanPasteValue(row : RowInfo, value : any, copiedValue : any) : boolean
+    local ClassName = PropertyMaps.GetInstancePropertyClass(row.Instance, row.Property)
+
+    if ClassName then
+        return typeof(copiedValue) == "Instance" and copiedValue:IsA(ClassName)
+    end
+
+    if typeof(value) == "EnumItem" then
+        return typeof(copiedValue) == "EnumItem" and copiedValue.EnumType == value.EnumType
+    end
+
+    return copiedValue ~= nil and typeof(copiedValue) == typeof(value)
+end
+
+local function CanPasteVector(copiedValue : any) : boolean
+    return typeof(copiedValue) == "Vector3" or typeof(copiedValue) == "CFrame"
+end
+
+local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, canPaste : (value : any) -> boolean, paste : (value : any) -> ()) : Frame
     local Scope = row.Scope
 
     local Header = Scope:PropertyRow({
@@ -331,7 +351,7 @@ local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, paste
                 Tooltip = "Copy",
 
                 [Seam.OnEvent "Activated"] = function()
-                    row.Session.CopiedValue = copy()
+                    row.Session.Clipboard:Set({Value = copy()})
                 end,
             }),
 
@@ -340,10 +360,12 @@ local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, paste
                 Image = PASTE_IMAGE,
                 Tooltip = "Paste",
 
+                Active = Scope:Computed(function(use)
+                    return canPaste(use(row.Session.Clipboard).Value)
+                end),
+
                 [Seam.OnEvent "Activated"] = function()
-                    if row.Session.CopiedValue ~= nil then
-                        paste(row.Session.CopiedValue)
-                    end
+                    paste(row.Session.Clipboard:Get().Value)
                 end,
             }),
         },
@@ -360,7 +382,7 @@ local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, paste
         BackgroundTransparency = 1,
 
         Visible = Scope:Computed(function(use)
-            return row.Title:lower():find(use(row.SearchText):lower(), 1, true) ~= nil
+            return MatchesSearch(row.Title, use(row.SearchText))
         end),
 
         [Seam.Children] = {
@@ -379,6 +401,8 @@ local function CreateValueRow(row : RowInfo, value : any) : Frame
 
     return CreateRow(row, Editor, function()
         return ReadProperty(row.Instance, row.Property)
+    end, function(copiedValue)
+        return CanPasteValue(row, value, copiedValue)
     end, function(copiedValue)
         EditProperty(row.Title, row.Property, function()
             return copiedValue
@@ -412,17 +436,15 @@ local function CreateCFrameRow(row : RowInfo, partName : string) : Frame
 
     return CreateRow(row, Editor, function()
         return Vector:Get()
-    end, function(copiedValue)
-        local Value = if typeof(copiedValue) == "CFrame" then Part.Get(copiedValue) else copiedValue
-
-        if typeof(Value) == "Vector3" then
-            EditCFrame(row, Part, Value)
-        end
+    end, CanPasteVector, function(copiedValue)
+        EditCFrame(row, Part, if typeof(copiedValue) == "CFrame" then Part.Get(copiedValue) else copiedValue)
     end)
 end
 
-local function CreateRows(scope : any, session : any, instance : any, searchText : any) : {Frame}
+-- Also returns the titles, which the search uses to know if any row is left
+local function CreateRows(scope : any, session : any, instance : any, searchText : any) : ({Frame}, {string})
     local Rows = {}
+    local Titles = {}
 
     for index, property in PropertyMaps.GetInspectorProperties(instance) do
         local Value = ReadProperty(instance, property)
@@ -439,6 +461,7 @@ local function CreateRows(scope : any, session : any, instance : any, searchText
 
         if typeof(Value) ~= "CFrame" then
             table.insert(Rows, CreateValueRow(Row, Value))
+            table.insert(Titles, Row.Title)
             continue
         end
 
@@ -448,14 +471,16 @@ local function CreateRows(scope : any, session : any, instance : any, searchText
             PartRow.LayoutOrder += order - 1
 
             table.insert(Rows, CreateCFrameRow(PartRow, partName))
+            table.insert(Titles, PartRow.Title)
         end
     end
 
-    return Rows
+    return Rows, Titles
 end
 
 function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Frame
     local SearchText = scope:Value("")
+    local RowTitles = scope:Value({})
     local InspectorScope = nil
 
     local RowList = scope:New("Frame", {
@@ -480,10 +505,15 @@ function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Fra
 
         local Inspected = SelectionQueries.GetInspectedInstance()
 
-        if Inspected then
-            for _, row in CreateRows(InspectorScope, properties.Session, Inspected, SearchText) do
-                row.Parent = RowList
-            end
+        if Inspected == nil then
+            return
+        end
+
+        local Rows, Titles = CreateRows(InspectorScope, properties.Session, Inspected, SearchText)
+        RowTitles:Set(Titles)
+
+        for _, row in Rows do
+            row.Parent = RowList
         end
     end)
 
@@ -491,6 +521,7 @@ function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Fra
         LayoutOrder = properties.LayoutOrder,
         Text = "Properties",
         DefaultOpen = true,
+        Visible = properties.Visible,
 
         [Seam.Children] = {
             scope:SearchBox({
@@ -500,6 +531,22 @@ function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Fra
             }),
 
             RowList,
+
+            scope:Text({
+                LayoutOrder = 3,
+                Text = "No properties match your search",
+                Active = false,
+
+                Visible = scope:Computed(function(use)
+                    for _, title in use(RowTitles) do
+                        if MatchesSearch(title, use(SearchText)) then
+                            return false
+                        end
+                    end
+
+                    return true
+                end),
+            }),
         },
     })
 end

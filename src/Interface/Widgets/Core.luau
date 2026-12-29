@@ -3,6 +3,7 @@ local Core = {}
 -- Constants
 const WARNING_COLOR = Color3.fromRGB(255, 196, 72)
 const DRAG_HANDLE = "↔"
+const TOOL_NAMES = {"Editing", "Advanced", "Presets"}
 
 -- Defaults are what PlayEffect uses while an attribute isn't set
 const EMIT_ATTRIBUTES = {
@@ -81,7 +82,7 @@ end
 
 local function CreateNumberRow(scope : any, layoutOrder : number, title : string, active : any, properties : {[string] : any}) : Frame
     properties.Title = DRAG_HANDLE
-    properties.Min = 0
+    properties.Min = properties.Min or 0
     properties.Active = active
 
     return scope:PropertyRow({
@@ -106,9 +107,10 @@ local function CreateEmitSection(scope : any, selection : any) : Frame
     end
 
     return scope:ListSection({
-        LayoutOrder = 1,
+        LayoutOrder = 4,
         Text = "Emit",
         DefaultOpen = true,
+        Visible = selection.HasEditableSelection,
 
         [Seam.Children] = {
             AttributeRows,
@@ -122,6 +124,7 @@ local function CreateEmitSection(scope : any, selection : any) : Frame
 
             CreateNumberRow(scope, 5, "Repeat Delay", States.RepeatEmit, {
                 Value = States.RepeatEmitDelay,
+                Min = EmitUtils.MIN_REPEAT_DELAY,
             }),
 
             scope:TextButton({
@@ -138,7 +141,29 @@ local function CreateEmitSection(scope : any, selection : any) : Frame
     })
 end
 
-function Core.Create(scope : any, session : any, selection : any) : DockWidgetPluginGui
+local function CreateToolButtons(scope : any, tools : {[string] : DockWidgetPluginGui}) : Frame
+    local Buttons = {}
+
+    for index, name in TOOL_NAMES do
+        table.insert(Buttons, scope:TextButton({
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #TOOL_NAMES, -6, 1, 0),
+            Text = name,
+
+            [Seam.OnEvent "Activated"] = function()
+                tools[name].Enabled = not tools[name].Enabled
+            end,
+        }))
+    end
+
+    return scope:Row({
+        LayoutOrder = 3,
+        Size = UDim2.new(1, 0, 0, 28),
+        [Seam.Children] = Buttons,
+    })
+end
+
+function Core.Create(scope : any, session : any, selection : any, tools : {[string] : DockWidgetPluginGui}) : DockWidgetPluginGui
     local UpdateWarning = scope:Value("")
 
     local Widget = scope:ListWidget({
@@ -146,7 +171,6 @@ function Core.Create(scope : any, session : any, selection : any) : DockWidgetPl
         Title = "Effect Designer Suite — Core",
         InitialDockState = Enum.InitialDockState.Left,
         InitialEnabled = true,
-        OverridePreviousState = false,
         DefaultWidth = 320,
         DefaultHeight = 480,
         MinimumWidth = 320,
@@ -177,30 +201,13 @@ function Core.Create(scope : any, session : any, selection : any) : DockWidgetPl
                 TextXAlignment = Enum.TextXAlignment.Left,
             }),
 
-            scope:New("Frame", {
-                LayoutOrder = 3,
-                Size = UDim2.fromScale(1, 0),
-                AutomaticSize = Enum.AutomaticSize.Y,
-                BackgroundTransparency = 1,
+            CreateToolButtons(scope, tools),
+            CreateEmitSection(scope, selection),
+
+            PropertyInspector.Create(scope, {
+                LayoutOrder = 5,
+                Session = session,
                 Visible = selection.HasConfigurableSelection,
-
-                [Seam.Children] = {
-                    scope:ListLayout({}),
-                    CreateEmitSection(scope, selection),
-
-                    PropertyInspector.Create(scope, {
-                        LayoutOrder = 2,
-                        Session = session,
-                    }),
-
-                    scope:Text({
-                        LayoutOrder = 3,
-                        Text = "Looking for other tools? They're now separate widgets!",
-                        TextWrapped = true,
-                        TextXAlignment = Enum.TextXAlignment.Left,
-                        Active = false,
-                    }),
-                },
             }),
         },
     })

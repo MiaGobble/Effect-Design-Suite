@@ -7,6 +7,10 @@ local Objects = Bin:FindFirstChild("Objects")
 local States = require(Objects:FindFirstChild("States"))
 local PropertyMaps = require(script.Parent:FindFirstChild("PropertyMaps"))
 
+local PARTICLE_CLASSES = {
+    ParticleEmitter = true,
+}
+
 local TEXTURE_CLASSES = {
     ParticleEmitter = true,
     Beam = true,
@@ -54,14 +58,64 @@ function SelectionQueries.CanEditColorSequence(instance)
     return SelectionQueries.HasColorSequence(instance) or instance:IsA("BasePart")
 end
 
+local function FormatCount(count : number, noun : string) : string
+    return if count == 1 then `1 {noun}` else `{count} {noun}s`
+end
+
+local function CountSelected(scope : any, classes : {[string] : boolean}) : any
+    return scope:Computed(function(use)
+        local Count = 0
+
+        for _, instance in use(States.CurrentlySelected) do
+            if classes[instance.ClassName] then
+                Count += 1
+            end
+        end
+
+        return Count
+    end)
+end
+
+local function IsPositive(scope : any, count : any) : any
+    return scope:Computed(function(use)
+        return use(count) > 0
+    end)
+end
+
+local function GetSummary(rawSelection : {Instance}, emittableCount : number) : string
+    local Inspected = rawSelection[1]
+
+    if Inspected == nil then
+        return "Select an effect, sound, or part to get started."
+    end
+
+    local Title = `{Inspected.ClassName} — {Inspected.Name}`
+
+    if #rawSelection > 1 then
+        Title ..= ` (+{#rawSelection - 1})`
+    end
+
+    if PropertyMaps.IsConfigurableInstance(Inspected) then
+        return Title
+    end
+
+    if emittableCount > 0 then
+        return `{Title}\nContains {FormatCount(emittableCount, "effect")}. Select one to edit its properties.`
+    end
+
+    return `{Title}\nThere are no effects in this selection.`
+end
+
 function SelectionQueries.Create(scope)
+    local ParticleEmitterCount = CountSelected(scope, PARTICLE_CLASSES)
+    local TexturedCount = CountSelected(scope, TEXTURE_CLASSES)
+
     local HasEditableSelection = scope:Computed(function(use)
         return #use(States.CurrentlySelected) > 0
     end)
 
     local HasConfigurableSelection = scope:Computed(function(use)
-        local RawSelection = use(States.RawSelection)
-        return #RawSelection >= 1 and PropertyMaps.IsConfigurableInstance(RawSelection[1])
+        return PropertyMaps.IsConfigurableInstance(use(States.RawSelection)[1])
     end)
 
     local HasRawSelection = scope:Computed(function(use)
@@ -73,48 +127,8 @@ function SelectionQueries.Create(scope)
         return #RawSelection >= 1 and PropertyMaps.IsColorSequenceProperty(RawSelection[1], "Color")
     end)
 
-    local HasParticleEmitterSelection = scope:Computed(function(use)
-        for _, instance in use(States.CurrentlySelected) do
-            if instance:IsA("ParticleEmitter") then
-                return true
-            end
-        end
-
-        return false
-    end)
-
-    local HasReplaceTargets = scope:Computed(function(use)
-        local RawSelection = use(States.RawSelection)
-        local CurrentSelection = use(States.CurrentlySelected)
-
-        for _, instance in RawSelection do
-            if TEXTURE_CLASSES[instance.ClassName] then
-                return true
-            end
-        end
-
-        for _, instance in CurrentSelection do
-            if TEXTURE_CLASSES[instance.ClassName] then
-                return true
-            end
-        end
-
-        return false
-    end)
-
     local SelectionSummary = scope:Computed(function(use)
-        local RawSelection = use(States.RawSelection)
-
-        if #RawSelection == 0 or not PropertyMaps.IsConfigurableInstance(RawSelection[1]) then
-            return "This instance is not configurable with Effect Designer Suite"
-        end
-
-        local Inspected = RawSelection[1]
-        if #RawSelection == 1 then
-            return string.format("%s — %s", Inspected.ClassName, Inspected.Name)
-        end
-
-        return string.format("%s — %s (+%d)", Inspected.ClassName, Inspected.Name, #RawSelection - 1)
+        return GetSummary(use(States.RawSelection), #use(States.CurrentlySelected))
     end)
 
     return {
@@ -122,9 +136,12 @@ function SelectionQueries.Create(scope)
         HasConfigurableSelection = HasConfigurableSelection,
         HasRawSelection = HasRawSelection,
         HasColorSequenceSelection = HasColorSequenceSelection,
-        HasParticleEmitterSelection = HasParticleEmitterSelection,
-        HasReplaceTargets = HasReplaceTargets,
+        HasParticleEmitterSelection = IsPositive(scope, ParticleEmitterCount),
+        HasTexturedSelection = IsPositive(scope, TexturedCount),
+        ParticleEmitterCount = ParticleEmitterCount,
+        TexturedCount = TexturedCount,
         SelectionSummary = SelectionSummary,
+        FormatCount = FormatCount,
         GetInspectedInstance = SelectionQueries.GetInspectedInstance,
         GetPropertyEditTargets = SelectionQueries.GetPropertyEditTargets,
         HasColorSequence = SelectionQueries.HasColorSequence,

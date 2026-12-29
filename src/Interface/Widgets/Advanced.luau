@@ -109,7 +109,7 @@ local function BindWorldSpaceAcceleration(scope : any) : any
 end
 
 local function BindVfxApi(scope : any) : any
-    local IsInjected = scope:Value(false)
+    local IsInjected = scope:Value(VfxApiInjection.IsEnabled())
 
     scope:OnChanged(IsInjected, function()
         ChangeHistory.Record(if IsInjected:Get() then "Enable VFX API" else "Disable VFX API", function()
@@ -120,8 +120,6 @@ local function BindVfxApi(scope : any) : any
             end
         end)
     end)
-
-    VfxApiInjection.Disable()
 
     return IsInjected
 end
@@ -134,7 +132,6 @@ function Advanced.Create(scope : any, selection : any) : DockWidgetPluginGui
         WidgetId = "EffectDesignerSuiteAdvanced",
         Title = "Effect Designer Suite — Advanced",
         InitialEnabled = false,
-        OverridePreviousState = false,
         DefaultWidth = 320,
         DefaultHeight = 480,
         MinimumWidth = 320,

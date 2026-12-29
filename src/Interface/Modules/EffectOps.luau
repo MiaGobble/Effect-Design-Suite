@@ -1,5 +1,29 @@
 local EffectOps = {}
 
+-- Constants
+const MATH_OPERATIONS = {
+    add = function(value : number, amount : number) : number
+        return value + amount
+    end,
+
+    subtract = function(value : number, amount : number) : number
+        return value - amount
+    end,
+
+    multiply = function(value : number, amount : number) : number
+        return value * amount
+    end,
+
+    divide = function(value : number, amount : number) : number
+        return value / amount
+    end,
+}
+
+const SCALE_OPERATIONS = {
+    multiply = true,
+    divide = true,
+}
+
 -- Imports
 local ChangeHistory = require(script.Parent:FindFirstChild("ChangeHistory"))
 
@@ -56,90 +80,45 @@ function EffectOps.ApplyResizeMultiplier(multiplier : number, instances : {Insta
     end)
 end
 
-function EffectOps.ApplyMathOperation(value: number, property: string, operation: string, instances: {Instance})
-    if not value or property == "" then
+-- Envelopes are random ranges around a value, so adding to the value doesn't change them
+local function ApplyToValue(value : any, amount : number, operation : string) : any
+    local Operate = MATH_OPERATIONS[operation]
+    local ValueType = typeof(value)
+
+    if ValueType == "number" then
+        return Operate(value, amount)
+    end
+
+    if ValueType == "NumberRange" then
+        local First = Operate(value.Min, amount)
+        local Second = Operate(value.Max, amount)
+
+        return NumberRange.new(math.min(First, Second), math.max(First, Second))
+    end
+
+    if ValueType == "NumberSequence" then
+        local Keypoints = {}
+
+        for _, keypoint in value.Keypoints do
+            local Envelope = if SCALE_OPERATIONS[operation] then math.abs(Operate(keypoint.Envelope, amount)) else keypoint.Envelope
+            table.insert(Keypoints, NumberSequenceKeypoint.new(keypoint.Time, Operate(keypoint.Value, amount), Envelope))
+        end
+
+        return NumberSequence.new(Keypoints)
+    end
+
+    return value
+end
+
+function EffectOps.ApplyMathOperation(amount : number, property : string, operation : string, instances : {Instance})
+    if operation == "divide" and amount == 0 then
         return
     end
 
-    ChangeHistory.Record("Math " .. operation, function()
+    ChangeHistory.Record(`Math {operation}`, function()
         for _, instance in instances do
-            if not (instance:IsA("ParticleEmitter") and instance[property]) then
-                continue
-            end
-
-            local PropertyType = typeof(instance[property])
-
-            if PropertyType == "NumberSequence" then
-                local OldSequence = instance[property]
-                local NewKeypoints = {}
-
-                for _, keypoint in OldSequence.Keypoints do
-                    local NewValue, NewEnvelope
-
-                    if operation == "add" then
-                        NewValue = keypoint.Value + value
-                        NewEnvelope = keypoint.Envelope and (keypoint.Envelope + value)
-                    elseif operation == "subtract" then
-                        NewValue = keypoint.Value - value
-                        NewEnvelope = keypoint.Envelope and (keypoint.Envelope - value)
-                    elseif operation == "multiply" then
-                        NewValue = keypoint.Value * value
-                        NewEnvelope = keypoint.Envelope and (keypoint.Envelope * value)
-                    elseif operation == "divide" then
-                        if value == 0 then
-                            continue
-                        end
-
-                        NewValue = keypoint.Value / value
-                        NewEnvelope = keypoint.Envelope and (keypoint.Envelope / value)
-                    end
-
-                    table.insert(NewKeypoints, NumberSequenceKeypoint.new(
-                        keypoint.Time,
-                        NewValue,
-                        NewEnvelope
-                    ))
-                end
-
-                instance[property] = NumberSequence.new(NewKeypoints)
-            elseif PropertyType == "NumberRange" then
-                local OldMin = instance[property].Min
-                local OldMax = instance[property].Max
-                local NewMin, NewMax
-
-                if operation == "add" then
-                    NewMin = OldMin + value
-                    NewMax = OldMax + value
-                elseif operation == "subtract" then
-                    NewMin = OldMin - value
-                    NewMax = OldMax - value
-                elseif operation == "multiply" then
-                    NewMin = OldMin * value
-                    NewMax = OldMax * value
-                elseif operation == "divide" then
-                    if value == 0 then
-                        continue
-                    end
-
-                    NewMin = OldMin / value
-                    NewMax = OldMax / value
-                end
-
-                instance[property] = NumberRange.new(NewMin, NewMax)
-            elseif PropertyType == "number" then
-                if operation == "add" then
-                    instance[property] = instance[property] + value
-                elseif operation == "subtract" then
-                    instance[property] = instance[property] - value
-                elseif operation == "multiply" then
-                    instance[property] = instance[property] * value
-                elseif operation == "divide" then
-                    if value == 0 then
-                        continue
-                    end
-
-                    instance[property] = instance[property] / value
-                end
+            if instance:IsA("ParticleEmitter") then
+                instance[property] = ApplyToValue(instance[property], amount, operation)
             end
         end
     end)

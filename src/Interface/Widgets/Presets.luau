@@ -14,6 +14,7 @@ const NAVIGATION_WIDTH = 140
 const PREVIEW_WIDTH = 240
 const HINT_HEIGHT = 30
 const CARD_SIZE = Vector2.new(188, 76)
+const CARDS_PER_FRAME = 60
 const LOAD_DELAY = 0.1 -- Lets the loading overlay show before the catalog blocks the thread
 
 const FLIPBOOK_LAYOUTS = {
@@ -159,16 +160,17 @@ local function CreateSelectionBar(scope : any, isSelected : any, properties : {[
     return Seam.New(Bar, properties)
 end
 
-local function CreateAssetCard(scope : any, browser : any, asset : Asset, layoutOrder : number) : TextButton
-    local Title = GetTitle(asset)
-    local SearchKey = (`{Title} {asset.TextureId} {GetTypeLabel(asset)}`):lower()
+local function MatchesSearch(asset : Asset, searchText : string) : boolean
+    return (`{GetTitle(asset)} {asset.TextureId} {GetTypeLabel(asset)}`):lower():find(searchText:lower(), 1, true) ~= nil
+end
 
+local function CreateAssetCard(scope : any, browser : any, asset : Asset, layoutOrder : number) : TextButton
     return scope:TextButton({
         LayoutOrder = layoutOrder,
         Text = "",
 
         Visible = scope:Computed(function(use)
-            return SearchKey:find(use(browser.SearchText):lower(), 1, true) ~= nil
+            return MatchesSearch(asset, use(browser.SearchText))
         end),
 
         [Seam.OnEvent "Activated"] = function()
@@ -185,7 +187,7 @@ local function CreateAssetCard(scope : any, browser : any, asset : Asset, layout
                 Position = UDim2.fromOffset(76, 18),
                 Size = UDim2.new(1, -84, 0, 18),
                 AutomaticSize = Enum.AutomaticSize.None,
-                Text = Title,
+                Text = GetTitle(asset),
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 TextXAlignment = Enum.TextXAlignment.Left,
             }),
@@ -209,6 +211,19 @@ local function CreateAssetCard(scope : any, browser : any, asset : Asset, layout
             }),
         },
     })
+end
+
+-- Large categories have over a thousand cards, which would freeze Studio if they were made at once
+local function CreateAssetCards(scope : any, browser : any, assets : {Asset})
+    scope:AddObject(task.spawn(function()
+        for index, asset in assets do
+            CreateAssetCard(scope, browser, asset, index).Parent = browser.Grid
+
+            if index % CARDS_PER_FRAME == 0 then
+                task.wait()
+            end
+        end
+    end))
 end
 
 local function LoadTextures(scope : any, browser : any)
@@ -258,10 +273,7 @@ local function ShowCategory(scope : any, browser : any, category : string)
     browser.SelectedAsset:Set(Assets[1])
     browser.Grid.CanvasPosition = Vector2.zero
 
-    for index, asset in Assets do
-        CreateAssetCard(CategoryScope, browser, asset, index).Parent = browser.Grid
-    end
-
+    CreateAssetCards(CategoryScope, browser, Assets)
     LoadTextures(CategoryScope, browser)
 end
 
@@ -278,6 +290,20 @@ local function ShowPreview(browser : any, host : Frame)
         Parent = host,
         Size = UDim2.fromScale(1, 1),
     })
+end
+
+local function HasSearchResults(browser : any, category : string?, searchText : string) : boolean
+    if category == nil then
+        return true
+    end
+
+    for _, asset in browser.Catalog.AssetsByCategory[category] do
+        if MatchesSearch(asset, searchText) then
+            return true
+        end
+    end
+
+    return false
 end
 
 local function LoadCatalog(scope : any, browser : any)
@@ -308,6 +334,13 @@ local function LoadCatalog(scope : any, browser : any)
 
     ShowCategory(scope, browser, browser.Catalog.Categories[1])
     browser.IsLoading:Set(false)
+end
+
+local function LoadWhenOpened(scope : any, browser : any, widget : DockWidgetPluginGui)
+    if widget.Enabled and not browser.HasStartedLoading then
+        browser.HasStartedLoading = true
+        scope:AddObject(task.delay(LOAD_DELAY, LoadCatalog, scope, browser))
+    end
 end
 
 local function CreateActionButton(scope : any, browser : any, layoutOrder : number, text : string, canRun : any, callback : (asset : Asset) -> ()) : TextButton
@@ -371,7 +404,7 @@ local function CreatePreviewCard(scope : any, browser : any, selection : any) : 
             }),
 
             CreateActionButton(scope, browser, 4, "Insert", selection.HasRawSelection, InsertAsset),
-            CreateActionButton(scope, browser, 5, "Replace", selection.HasReplaceTargets, ReplaceAssets),
+            CreateActionButton(scope, browser, 5, "Replace", selection.HasTexturedSelection, ReplaceAssets),
         },
     })
 end
@@ -379,6 +412,7 @@ end
 function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
     local Browser = {
         Catalog = nil,
+        HasStartedLoading = false,
         Category = scope:Value(nil),
         CategoryScope = nil,
         PreviewScope = nil,
@@ -422,7 +456,6 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
         WidgetId = "EffectDesignerSuiteAssets",
         Title = "Effect Designer Suite — Presets",
         InitialEnabled = false,
-        OverridePreviousState = false,
         DefaultWidth = 860,
         DefaultHeight = 560,
         MinimumWidth = 650,
@@ -472,6 +505,16 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
                     }),
 
                     Browser.Grid,
+
+                    scope:Text({
+                        Position = UDim2.fromOffset(0, 60),
+                        Text = "No presets match your search",
+                        Active = false,
+
+                        Visible = scope:Computed(function(use)
+                            return not HasSearchResults(Browser, use(Browser.Category), use(Browser.SearchText))
+                        end),
+                    }),
                 },
             }),
 
@@ -486,10 +529,12 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
     })
 
     scope:OnChanged(Widget, function(property : string)
-        if property == "Enabled" and Widget.Enabled and Browser.Catalog == nil then
-            scope:AddObject(task.delay(LOAD_DELAY, LoadCatalog, scope, Browser))
+        if property == "Enabled" then
+            LoadWhenOpened(scope, Browser, Widget)
         end
     end)
+
+    LoadWhenOpened(scope, Browser, Widget)
 
     return Widget
 end

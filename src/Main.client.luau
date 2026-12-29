@@ -10,6 +10,8 @@ const ACCEPTABLE_INSTANCE_TYPES = {
 
 const TOOLBAR_NAME = "Effect Designer Suite"
 
+const ACTION_ID_PREFIX = "EffectDesignerSuite"
+
 const TOOLBAR_BUTTONS = {
     {
         Name = "Core",
@@ -37,6 +39,7 @@ const RunService = game:GetService("RunService")
 local Bin = script.Parent
 local Packages = Bin.Packages
 local Interface = require(Bin.Interface)
+local EmitUtils = require(Bin.Interface.EmitUtils)
 local StateOutput = require(Bin.StateOutput)
 local States = require(Bin.Objects.States)
 local Jian = require(Packages.Jian)
@@ -107,11 +110,22 @@ local function CreateToolbarButton(config : {[string] : string}, widget : DockWi
         ToolTip = `{TOOLBAR_NAME} — {config.Name}`,
         Image = config.Image,
         Active = IsOpen,
+        ClickableWhenViewportHidden = true,
 
         [Seam.OnEvent "Click"] = function()
             widget.Enabled = not widget.Enabled
         end,
     })
+end
+
+local function ToggleRepeatEmit()
+    States.RepeatEmit:Set(not States.RepeatEmit:Get())
+end
+
+-- Studio lists actions under File > Advanced > Customize Shortcuts, where a key can be set for them
+local function CreateAction(name : string, statusTip : string, callback : () -> ())
+    local Action = Scope:AddObject(plugin:CreatePluginAction(`{ACTION_ID_PREFIX}{name:gsub(" ", "")}`, `{TOOLBAR_NAME}: {name}`, statusTip, "", true))
+    Scope:AddObject(Action.Triggered:Connect(callback))
 end
 
 local function Init()
@@ -127,7 +141,14 @@ local function Init()
         CreateToolbarButton(config, Widgets[config.Name])
     end
 
+    CreateAction("Emit", "Emits the selected effects", function()
+        EmitUtils:EmitCurrent()
+    end)
+
+    CreateAction("Toggle Repeat Emit", "Starts or stops emitting the selected effects repeatedly", ToggleRepeatEmit)
+
     Scope:AddObject(SelectionService.SelectionChanged:Connect(UpdateSelection))
+    UpdateSelection()
 end
 
 plugin.Unloading:Once(function()
