@@ -1,93 +1,73 @@
 local CurveEditorWidget = {}
 
--- Constants
-local WIDGET_ID = "EffectDesignerSuiteCurveEditor"
-local WIDGET_TITLE = "Effect Designer Suite — Curve Editor"
-local WIDGET_WIDTH = 360
-local WIDGET_HEIGHT = 420
-
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Objects = Bin:FindFirstChild("Objects")
-local Jian = require(Packages:FindFirstChild("Jian"))
-local States = require(Objects:FindFirstChild("States"))
-local Components = Interface:FindFirstChild("Components")
-local Modules = Interface:FindFirstChild("Modules")
-local CurveEditor = require(Components:FindFirstChild("CurveEditor"))
-local UiKit = require(Modules:FindFirstChild("UiKit"))
+local States = require(Bin.Objects.States)
+local Seam = require(Bin.Packages.Seam)
 
-function CurveEditorWidget.Create(scope, session)
-    local Widget, Container = UiKit.CreateListWidget(
-        scope,
-        WIDGET_ID,
-        WIDGET_TITLE,
-        false,
-        WIDGET_WIDTH,
-        WIDGET_HEIGHT,
-        Enum.InitialDockState.Float
-    )
-
-    session.CurveEditorWidget = Widget
-
-    scope:New(Jian.Text, {
-        Parent = Container,
-        LayoutOrder = 1,
-        Text = scope:Computed(function(use)
-            local Property = use(session.CurvePropertyText)
-            if Property == "" then
-                return "Select a curve property from Core"
-            end
-
-            return "Editing " .. Property
-        end),
-        Size = UDim2.new(1, 0, 0, 22),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Active = false,
-    })
-
-    scope:New(CurveEditor, {
-        Parent = Container,
-        LayoutOrder = 2,
-        Size = UDim2.new(1, 0, 0, 180),
-        Points = session.CurvePoints,
+local function CreateRangeRow(scope : any, layoutOrder : number, title : string, value : any) : Frame
+    return scope:PropertyRow({
+        LayoutOrder = layoutOrder,
+        Title = title,
         Active = States.IsEmittable,
+
+        [Seam.Children] = {
+            scope:NumberInput({
+                Title = "↔",
+                Value = value,
+                Active = States.IsEmittable,
+            }),
+        },
     })
+end
 
-    local CurveMinRangeRow = UiKit.CreateRow(scope, 3)
-    CurveMinRangeRow.Parent = Container
-    UiKit.CreateLabel(scope, CurveMinRangeRow, "Range Min")
-    UiKit.CreateBoundTextBox(
-        scope,
-        CurveMinRangeRow,
-        session.CurveMinRangeText,
-        States.IsEmittable,
-        "0",
-        UDim2.fromScale(0.35, 0),
-        UDim2.fromScale(0.65, 1)
-    )
+function CurveEditorWidget.Create(scope : any, session : any)
+    session.CurveEditorWidget = scope:ListWidget({
+        WidgetId = "EffectDesignerSuiteCurveEditor",
+        Title = "Effect Designer Suite — Curve Editor",
+        InitialEnabled = false,
+        OverridePreviousState = false,
+        DefaultWidth = 360,
+        DefaultHeight = 430,
+        MinimumWidth = 320,
+        MinimumHeight = 320,
 
-    local CurveMaxRangeRow = UiKit.CreateRow(scope, 4)
-    CurveMaxRangeRow.Parent = Container
-    UiKit.CreateLabel(scope, CurveMaxRangeRow, "Range Max")
-    UiKit.CreateBoundTextBox(
-        scope,
-        CurveMaxRangeRow,
-        session.CurveMaxRangeText,
-        States.IsEmittable,
-        "10",
-        UDim2.fromScale(0.35, 0),
-        UDim2.fromScale(0.65, 1)
-    )
+        [Seam.Children] = {
+            scope:Text({
+                LayoutOrder = 1,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
 
-    local CurveApplyButton = UiKit.CreateActionButton(scope, 5, "Apply Curve", States.IsEmittable, function()
-        session.ApplyCurve()
-    end)
-    CurveApplyButton.Parent = Container
+                Text = scope:Computed(function(use)
+                    local Property = use(session.CurveProperty)
 
-    return Widget
+                    return if Property == "" then "Select a curve property from Core" else `Editing {Property}`
+                end),
+            }),
+
+            scope:CurveEditor({
+                LayoutOrder = 2,
+                Points = session.CurvePoints,
+                Active = States.IsEmittable,
+            }),
+
+            CreateRangeRow(scope, 3, "Range Min", session.CurveMinRange),
+            CreateRangeRow(scope, 4, "Range Max", session.CurveMaxRange),
+
+            scope:TextButton({
+                LayoutOrder = 5,
+                Size = UDim2.new(1, 0, 0, 35),
+                Text = "Apply Curve",
+
+                Active = scope:Computed(function(use)
+                    return use(States.IsEmittable) and use(session.CurveProperty) ~= "" and use(session.CurveMinRange) <= use(session.CurveMaxRange)
+                end),
+
+                [Seam.OnEvent "Activated"] = session.ApplyCurve,
+            }),
+        },
+    })
 end
 
 return CurveEditorWidget

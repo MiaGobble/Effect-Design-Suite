@@ -22,6 +22,7 @@ local ORIGINAL_SIZE = "EffectDesignerOriginalSize"
 local ORIGINAL_TRANSPARENCY = "EffectDesignerOriginalTransparency"
 local ORIGINAL_COLOR = "EffectDesignerOriginalColor"
 local SHARED_FOLDER_NAME = "EffectDesignerSuite"
+local PACKAGES_FOLDER_NAME = "Packages"
 local PACKAGE_SEARCH_DEPTH = 8
 local CURVE_SAMPLE_BUDGET = 90
 local SCOPE_REGISTRY_NAME = "EDSPartAnimationScopes"
@@ -36,8 +37,9 @@ Effect.Lifetime = DEFAULT_LIFETIME
 
 local function FindPackage(name : string)
     local Shared = ReplicatedStorage:FindFirstChild(SHARED_FOLDER_NAME)
-    if Shared then
-        local Module = Shared:FindFirstChild(name)
+    local SharedPackages = Shared and Shared:FindFirstChild(PACKAGES_FOLDER_NAME)
+    if SharedPackages then
+        local Module = SharedPackages:FindFirstChild(name)
         if Module then
             return require(Module)
         end
@@ -55,7 +57,7 @@ local function FindPackage(name : string)
             return require(Direct)
         end
 
-        local Packages = Current:FindFirstChild("Packages")
+        local Packages = Current:FindFirstChild(PACKAGES_FOLDER_NAME)
         if Packages then
             local Packaged = Packages:FindFirstChild(name)
             if Packaged then
@@ -282,11 +284,11 @@ function Effect.Callback(parent : Instance)
 
     ApplyAlpha(0)
     Scope:AddObject(Seam.OnChanged(AnimatedAlpha, function()
-        ApplyAlpha(AnimatedAlpha.Value)
+        ApplyAlpha(AnimatedAlpha:Get())
     end))
 
     GetScopeRegistry()[parent] = Scope
-    AlphaTarget.Value = 1
+    AlphaTarget:Set(1)
 end
 
 function Effect.Cleanup(parent : Instance)

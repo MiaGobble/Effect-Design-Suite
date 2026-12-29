@@ -14,7 +14,7 @@ local TEXTURE_CLASSES = {
 }
 
 function SelectionQueries.GetInspectedInstance()
-    local RawSelection = States.RawSelection.Value
+    local RawSelection = States.RawSelection:Get()
     if #RawSelection == 0 then
         return nil
     end
@@ -34,12 +34,8 @@ function SelectionQueries.GetPropertyEditTargets()
     end
 
     local Targets = {}
-    for _, instance in States.RawSelection.Value do
-        if instance == Inspected then
-            table.insert(Targets, instance)
-        elseif Inspected:IsA("BasePart") and instance:IsA("BasePart") then
-            table.insert(Targets, instance)
-        elseif instance.ClassName == Inspected.ClassName then
+    for _, instance in States.RawSelection:Get() do
+        if instance.ClassName == Inspected.ClassName or (Inspected:IsA("BasePart") and instance:IsA("BasePart")) then
             table.insert(Targets, instance)
         end
     end

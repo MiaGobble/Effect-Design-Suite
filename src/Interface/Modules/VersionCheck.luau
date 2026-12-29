@@ -137,7 +137,7 @@ function VersionCheck.Start(warningText)
     task.spawn(function()
         local RemoteVersion, PermissionDenied = FetchGitHubVersion()
         if PermissionDenied then
-            warningText.Value = HTTP_PERMISSION_WARNING
+            warningText:Set(HTTP_PERMISSION_WARNING)
             return
         end
 
@@ -147,11 +147,11 @@ function VersionCheck.Start(warningText)
         end
 
         if IsRemoteVersionNewer(RemoteVersion, LocalVersion) then
-            warningText.Value = string.format(
+            warningText:Set(string.format(
                 "Update available: %s (you have %s). Please update Effect Designer Suite.",
                 RemoteVersion,
                 LocalVersion
-            )
+            ))
         end
     end)
 end

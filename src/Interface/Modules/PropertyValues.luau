@@ -187,10 +187,6 @@ local PARSERS = {
     end,
 }
 
-function PropertyValues.SplitNumbers(text : string)
-    return SplitNumbers(text)
-end
-
 function PropertyValues.Format(value) : string
     local Formatter = FORMATTERS[typeof(value)]
     if Formatter then
@@ -209,49 +205,6 @@ function PropertyValues.Parse(currentValue, text : string)
     return nil
 end
 
-function PropertyValues.SampleNumberSequence(sequence : NumberSequence, time : number)
-    local Keys = sequence.Keypoints
-    if #Keys == 0 then
-        return 0
-    end
-
-    if time <= Keys[1].Time then
-        return Keys[1].Value
-    end
-
-    for index = 1, #Keys - 1 do
-        local Start = Keys[index]
-        local Finish = Keys[index + 1]
-        if time <= Finish.Time then
-            local Duration = Finish.Time - Start.Time
-            local Alpha = if Duration <= 0 then 0 else (time - Start.Time) / Duration
-            return Start.Value + (Finish.Value - Start.Value) * Alpha
-        end
-    end
-
-    return Keys[#Keys].Value
-end
-
-function PropertyValues.GetNumberSequenceRange(sequence : NumberSequence)
-    local MinValue = math.huge
-    local MaxValue = -math.huge
-
-    for _, keypoint in sequence.Keypoints do
-        MinValue = math.min(MinValue, keypoint.Value)
-        MaxValue = math.max(MaxValue, keypoint.Value)
-    end
-
-    if MinValue == math.huge then
-        return 0, 1
-    end
-
-    if MaxValue <= MinValue then
-        MaxValue = MinValue + 1
-    end
-
-    return MinValue, MaxValue
-end
-
 function PropertyValues.GetCFrameOrientationDegrees(cframe : CFrame)
     local Rx, Ry, Rz = cframe:ToOrientation()
     return Vector3.new(math.deg(Rx), math.deg(Ry), math.deg(Rz))
@@ -261,40 +214,12 @@ function PropertyValues.CFrameFromPositionAndOrientation(position : Vector3, ori
     return CFrame.new(position) * CFrame.fromOrientation(math.rad(orientation.X), math.rad(orientation.Y), math.rad(orientation.Z))
 end
 
-function PropertyValues.GetCFrameComponentLabel(property : string, kind : string)
-    if property == "CFrame" then
-        return kind
-    end
-
-    return property .. " " .. kind
-end
-
 function PropertyValues.GetEnumItemNames(enumItem)
     local Names = {}
     for _, item in enumItem.EnumType:GetEnumItems() do
         table.insert(Names, item.Name)
     end
     return Names
-end
-
-function PropertyValues.ReadInstanceCFrame(instance, property)
-    local ReadSuccess, Value = pcall(function()
-        return instance[property]
-    end)
-    if ReadSuccess and typeof(Value) == "CFrame" then
-        return Value
-    end
-
-    return CFrame.new()
-end
-
-function PropertyValues.GetCFrameComponentVector(instance, property, kind)
-    local Current = PropertyValues.ReadInstanceCFrame(instance, property)
-    if kind == "Orientation" then
-        return PropertyValues.GetCFrameOrientationDegrees(Current)
-    end
-
-    return Current.Position
 end
 
 return PropertyValues

@@ -1,319 +1,247 @@
 local EditorSession = {}
 
 -- Constants
-local COLOR_SEQUENCE_ATTRIBUTE = "EffectDesignerOklabColorSequence"
-local CURVE_ATTRIBUTE_PREFIX = "EffectDesignerCurve_"
-local DEFAULT_CURVE_RANGES = {
-    Transparency = { 0, 1 },
-    Scale = { 0, 1 },
+const COLOR_SEQUENCE_ATTRIBUTE = "EffectDesignerOklabColorSequence"
+const CURVE_ATTRIBUTE_PREFIX = "EffectDesignerCurve_"
+const MAX_COLOR_POINTS = 20
+
+const DEFAULT_CURVE_RANGES = {
+    Transparency = {0, 1},
+    Scale = {0, 1},
 }
 
-EditorSession.COLOR_SEQUENCE_ATTRIBUTE = COLOR_SEQUENCE_ATTRIBUTE
-
 -- Services
-local HttpService = game:GetService("HttpService")
+const HttpService = game:GetService("HttpService")
 
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Objects = Bin:FindFirstChild("Objects")
-local States = require(Objects:FindFirstChild("States"))
-local EffectOps = require(script.Parent:FindFirstChild("EffectOps"))
-local PartAnimation = require(script.Parent:FindFirstChild("PartAnimation"))
-local SelectionQueries = require(script.Parent:FindFirstChild("SelectionQueries"))
-local ChangeHistory = require(script.Parent:FindFirstChild("ChangeHistory"))
+local States = require(Bin.Objects.States)
+local Jian = require(Bin.Packages.Jian)
+local PartAnimation = require(script.Parent.PartAnimation)
+local SelectionQueries = require(script.Parent.SelectionQueries)
+local ChangeHistory = require(script.Parent.ChangeHistory)
 
-local function CurveAttributeName(property)
-    return CURVE_ATTRIBUTE_PREFIX .. property
-end
+-- Constants extended
+const WHITE_COLOR_POINTS = {
+    Jian.ColorPoints.FromColor3(Color3.new(1, 1, 1), 0),
+    Jian.ColorPoints.FromColor3(Color3.new(1, 1, 1), 1),
+}
 
-local function CurveRangeAttributeName(property, suffix)
-    return CurveAttributeName(property) .. "_" .. suffix
-end
-
-local function GetDefaultCurveRange(property : string)
-    local Range = DEFAULT_CURVE_RANGES[property]
-    if Range then
-        return Range[1], Range[2]
+local function DecodePoints(encodedPoints : any) : {any}?
+    if typeof(encodedPoints) ~= "string" then
+        return nil
     end
 
-    return 0, 10
+    local Success, Points = pcall(HttpService.JSONDecode, HttpService, encodedPoints)
+
+    return if Success and typeof(Points) == "table" and #Points >= 2 then Points else nil
 end
 
-local function MakeDefaultCurvePoints(defaultValue)
-    return {
-        {
-            Time = 0,
-            Value = defaultValue,
-            InHandleX = 0,
-            InHandleY = 0,
-            OutHandleX = 0,
-            OutHandleY = 0,
-        },
-        {
-            Time = 1,
-            Value = defaultValue,
-            InHandleX = 0,
-            InHandleY = 0,
-            OutHandleX = 0,
-            OutHandleY = 0,
-        },
-    }
+local function GetDefaultCurve(property : string) : ({any}, number, number)
+    local Range = DEFAULT_CURVE_RANGES[property] or {0, 10}
+    local Points = Jian.CurvePoints.Normalize({
+        {Time = 0, Value = if property == "Scale" then 1 else 0.5},
+        {Time = 1, Value = if property == "Scale" then 1 else 0.5},
+    })
+
+    return Points, Range[1], Range[2]
 end
 
-function EditorSession.CurveAttributeName(property)
-    return CurveAttributeName(property)
+local function DecodeColorPoints(encodedPoints : any) : {any}?
+    local Points = DecodePoints(encodedPoints)
+
+    if Points == nil or #Points > MAX_COLOR_POINTS then
+        return nil
+    end
+
+    for _, point in Points do
+        if typeof(point) ~= "table" then
+            return nil
+        end
+
+        for _, key in {"Time", "L", "A", "B"} do
+            if typeof(point[key]) ~= "number" then
+                return nil
+            end
+        end
+    end
+
+    table.sort(Points, function(left, right)
+        return left.Time < right.Time
+    end)
+
+    return if Points[1].Time == 0 and Points[#Points].Time == 1 then Points else nil
 end
 
-function EditorSession.CurveRangeAttributeName(property, suffix)
-    return CurveRangeAttributeName(property, suffix)
+local function SetAttributes(instance : Instance, attributes : {[string] : any})
+    for name, value in attributes do
+        instance:SetAttribute(name, value)
+    end
 end
 
-function EditorSession.DefaultColorSequencePoints()
-    return {
-        EffectOps.Color3ToOklabPoint(Color3.new(1, 1, 1), 0),
-        EffectOps.Color3ToOklabPoint(Color3.new(1, 1, 1), 1),
-    }
+local function TrySetProperty(instance : any, property : string, value : any) : boolean
+    return (pcall(function()
+        instance[property] = value
+    end))
 end
 
-function EditorSession.Create(scope)
+-- Curve points saved by the plugin keep their handles, so they win over the property's own keypoints
+function EditorSession.ReadCurve(instance : any, property : string) : ({any}, number, number)
+    local AttributeName = CURVE_ATTRIBUTE_PREFIX .. property
+    local SavedPoints = DecodePoints(instance:GetAttribute(AttributeName))
+
+    if SavedPoints then
+        return SavedPoints, tonumber(instance:GetAttribute(`{AttributeName}_MinRange`)) or 0, tonumber(instance:GetAttribute(`{AttributeName}_MaxRange`)) or 1
+    end
+
+    local Success, Value = pcall(function()
+        return instance[property]
+    end)
+
+    if Success and typeof(Value) == "NumberSequence" then
+        return Jian.CurvePoints.FromNumberSequence(Value)
+    end
+
+    return GetDefaultCurve(property)
+end
+
+function EditorSession.ReadColorPoints(instance : any) : {any}
+    local SavedPoints = DecodeColorPoints(instance:GetAttribute(COLOR_SEQUENCE_ATTRIBUTE))
+
+    if SavedPoints then
+        return SavedPoints
+    end
+
+    if SelectionQueries.HasColorSequence(instance) then
+        return Jian.ColorPoints.FromColorSequence(instance.Color)
+    end
+
+    if instance:IsA("BasePart") then
+        return Jian.ColorPoints.FromColorSequence(ColorSequence.new(instance.Color))
+    end
+
+    return WHITE_COLOR_POINTS
+end
+
+function EditorSession.Create(scope : any)
+    local Points, MinRange, MaxRange = GetDefaultCurve("")
+
     local Session = {
-        CurvePropertyText = scope:Value(""),
-        CurveMinRangeText = scope:Value("0"),
-        CurveMaxRangeText = scope:Value("10"),
-        CurvePoints = scope:Value(MakeDefaultCurvePoints(0.5)),
-        ColorSequencePoints = scope:Value(EditorSession.DefaultColorSequencePoints()),
+        CurveProperty = scope:Value(""),
+        CurveMinRange = scope:Value(MinRange),
+        CurveMaxRange = scope:Value(MaxRange),
+        CurvePoints = scope:Value(Points),
+        ColorSequencePoints = scope:Value(WHITE_COLOR_POINTS),
         ActiveColorPointIndex = scope:Value(nil),
         ColorPickerValue = scope:Value(Color3.new(1, 1, 1)),
-        CopiedValue = scope:Value(nil),
-        IsSyncingColorPicker = false,
+        CopiedValue = nil, -- Not a state, because states keep the type of their first value
         CurveEditorWidget = nil,
         ColorSequenceWidget = nil,
         ColorPickerWidget = nil,
     }
 
-    function Session.ResetCurveState()
-        local MinRange, MaxRange = GetDefaultCurveRange(Session.CurvePropertyText.Value)
-        local DefaultValue = if Session.CurvePropertyText.Value == "Scale" then 1 else 0.5
-        Session.CurvePoints.Value = MakeDefaultCurvePoints(DefaultValue)
-        Session.CurveMinRangeText.Value = tostring(MinRange)
-        Session.CurveMaxRangeText.Value = tostring(MaxRange)
-    end
-
     function Session.ReadCurveState()
-        local Property = Session.CurvePropertyText.Value
-        local Instance = SelectionQueries.GetInspectedInstance()
-        if not Property or Property == "" or not Instance then
-            Session.ResetCurveState()
-            return
-        end
+        local Property = Session.CurveProperty:Get()
+        local Inspected = SelectionQueries.GetInspectedInstance()
+        local NewPoints, NewMinRange, NewMaxRange
 
-        local Points
-        local MinRange
-        local MaxRange
-        local EncodedPoints = Instance:GetAttribute(CurveAttributeName(Property))
-        local EncodedMinRange = Instance:GetAttribute(CurveRangeAttributeName(Property, "MinRange"))
-        local EncodedMaxRange = Instance:GetAttribute(CurveRangeAttributeName(Property, "MaxRange"))
-
-        if typeof(EncodedPoints) == "string" then
-            local Success, Decoded = pcall(function()
-                return HttpService:JSONDecode(EncodedPoints)
-            end)
-            if Success and typeof(Decoded) == "table" and #Decoded >= 2 then
-                Points = Decoded
-                MinRange = tonumber(EncodedMinRange)
-                MaxRange = tonumber(EncodedMaxRange)
-            end
-        end
-
-        if not Points then
-            local Success, Value = pcall(function()
-                return Instance[Property]
-            end)
-            if Success and typeof(Value) == "NumberSequence" then
-                Points, MinRange, MaxRange = EffectOps.ReadCurvePointsFromNumberSequence(Value)
-            end
-        end
-
-        if Points and #Points >= 2 then
-            Session.CurvePoints.Value = Points
-            Session.CurveMinRangeText.Value = tostring(MinRange or 0)
-            Session.CurveMaxRangeText.Value = tostring(MaxRange or 1)
+        if Inspected and Property ~= "" then
+            NewPoints, NewMinRange, NewMaxRange = EditorSession.ReadCurve(Inspected, Property)
         else
-            Session.ResetCurveState()
+            NewPoints, NewMinRange, NewMaxRange = GetDefaultCurve(Property)
         end
+
+        Session.CurvePoints:Set(NewPoints)
+        Session.CurveMinRange:Set(NewMinRange)
+        Session.CurveMaxRange:Set(NewMaxRange)
     end
 
     function Session.ReadColorSequenceState()
-        local SourceInstance = SelectionQueries.GetInspectedInstance()
-        if SourceInstance and not SelectionQueries.CanEditColorSequence(SourceInstance) then
-            SourceInstance = nil
-        end
+        local Inspected = SelectionQueries.GetInspectedInstance()
 
-        Session.ActiveColorPointIndex.Value = nil
+        Session.ActiveColorPointIndex:Set(nil)
+        Session.ColorSequencePoints:Set(if Inspected then EditorSession.ReadColorPoints(Inspected) else WHITE_COLOR_POINTS)
+
         if Session.ColorPickerWidget then
             Session.ColorPickerWidget.Enabled = false
         end
-        if not SourceInstance then
-            Session.ColorSequencePoints.Value = EditorSession.DefaultColorSequencePoints()
-            return
-        end
-
-        local Points = nil
-        local EncodedPoints = SourceInstance:GetAttribute(COLOR_SEQUENCE_ATTRIBUTE)
-        if typeof(EncodedPoints) == "string" then
-            local Success, Decoded = pcall(function()
-                return HttpService:JSONDecode(EncodedPoints)
-            end)
-
-            if Success and typeof(Decoded) == "table" and #Decoded >= 2 and #Decoded <= 20 then
-                local Valid = true
-                for _, point in Decoded do
-                    if typeof(point) ~= "table"
-                        or typeof(point.Time) ~= "number"
-                        or typeof(point.L) ~= "number"
-                        or typeof(point.A) ~= "number"
-                        or typeof(point.B) ~= "number" then
-                        Valid = false
-                        break
-                    end
-                end
-
-                if Valid then
-                    table.sort(Decoded, function(left, right)
-                        return left.Time < right.Time
-                    end)
-                    if Decoded[1].Time == 0 and Decoded[#Decoded].Time == 1 then
-                        Points = Decoded
-                    end
-                end
-            end
-        end
-
-        if not Points then
-            if SelectionQueries.HasColorSequence(SourceInstance) then
-                Points = EffectOps.ReadOklabPointsFromColorSequence(SourceInstance.Color)
-            elseif SourceInstance:IsA("BasePart") then
-                Points = {
-                    EffectOps.Color3ToOklabPoint(SourceInstance.Color, 0),
-                    EffectOps.Color3ToOklabPoint(SourceInstance.Color, 1),
-                }
-            else
-                Points = EditorSession.DefaultColorSequencePoints()
-            end
-        end
-
-        Session.ColorSequencePoints.Value = Points
     end
 
     function Session.OpenCurveEditor(property : string)
-        Session.CurvePropertyText.Value = property
+        Session.CurveProperty:Set(property)
         Session.ReadCurveState()
-        if Session.CurveEditorWidget then
-            Session.CurveEditorWidget.Enabled = true
-        end
+        Session.CurveEditorWidget.Enabled = true
     end
 
     function Session.OpenColorSequenceEditor()
         Session.ReadColorSequenceState()
-        if Session.ColorSequenceWidget then
-            Session.ColorSequenceWidget.Enabled = true
-        end
+        Session.ColorSequenceWidget.Enabled = true
     end
 
-    function Session.SyncPickerFromPoint(index)
-        local Point = index and Session.ColorSequencePoints.Value[index] or nil
-        if not Point then
-            return
+    function Session.EditColorPoint(index : number?)
+        local Point = if index then Session.ColorSequencePoints:Get()[index] else nil
+
+        if Point then
+            Session.ActiveColorPointIndex:Set(index)
+            Session.ColorPickerValue:Set(Jian.ColorPoints.ToColor3(Point))
         end
 
-        Session.IsSyncingColorPicker = true
-        Session.ColorPickerValue.Value = EffectOps.OklabPointToColor3(Point)
-        Session.IsSyncingColorPicker = false
+        Session.ColorPickerWidget.Enabled = Point ~= nil
     end
 
     function Session.ApplyCurve()
-        local SelectedProperty = Session.CurvePropertyText.Value
-        local MinRange = tonumber(Session.CurveMinRangeText.Value)
-        local MaxRange = tonumber(Session.CurveMaxRangeText.Value)
+        local Property = Session.CurveProperty:Get()
+        local CurrentPoints = Session.CurvePoints:Get()
+        local CurrentMinRange = Session.CurveMinRange:Get()
+        local CurrentMaxRange = Session.CurveMaxRange:Get()
 
-        if not SelectedProperty or SelectedProperty == "" then
+        if Property == "" or CurrentMinRange > CurrentMaxRange then
             return
         end
 
-        if not MinRange or not MaxRange or MinRange > MaxRange then
-            return
-        end
+        local NewSequence = Jian.CurvePoints.ToNumberSequence(CurrentPoints, CurrentMinRange, CurrentMaxRange)
+        local AttributeName = CURVE_ATTRIBUTE_PREFIX .. Property
 
-        local NewSequence = EffectOps.BuildNumberSequenceFromCurve(Session.CurvePoints.Value, MinRange, MaxRange)
-        local EncodedPoints = HttpService:JSONEncode(Session.CurvePoints.Value)
-        local CLASS_APPLIERS = {
-            BasePart = function(instance)
-                PartAnimation.Ensure(instance, Bin)
-                instance:SetAttribute(CurveAttributeName(SelectedProperty), EncodedPoints)
-                instance:SetAttribute(CurveRangeAttributeName(SelectedProperty, "MinRange"), MinRange)
-                instance:SetAttribute(CurveRangeAttributeName(SelectedProperty, "MaxRange"), MaxRange)
-            end,
+        local Attributes = {
+            [AttributeName] = HttpService:JSONEncode(CurrentPoints),
+            [`{AttributeName}_MinRange`] = CurrentMinRange,
+            [`{AttributeName}_MaxRange`] = CurrentMaxRange,
         }
 
         ChangeHistory.Record("Apply Curve", function()
             for _, instance in SelectionQueries.GetPropertyEditTargets() do
-                local Applier = CLASS_APPLIERS[instance.ClassName]
                 if instance:IsA("BasePart") then
-                    Applier = CLASS_APPLIERS.BasePart
-                end
-
-                if Applier then
-                    Applier(instance)
-                else
-                    pcall(function()
-                        instance[SelectedProperty] = NewSequence
-                        instance:SetAttribute(CurveAttributeName(SelectedProperty), EncodedPoints)
-                        instance:SetAttribute(CurveRangeAttributeName(SelectedProperty, "MinRange"), MinRange)
-                        instance:SetAttribute(CurveRangeAttributeName(SelectedProperty, "MaxRange"), MaxRange)
-                    end)
+                    PartAnimation.Ensure(instance, Bin)
+                    SetAttributes(instance, Attributes)
+                elseif TrySetProperty(instance, Property, NewSequence) then
+                    SetAttributes(instance, Attributes)
                 end
             end
         end)
     end
 
     function Session.ApplyColorSequence()
-        local NewSequence = EffectOps.BuildColorSequenceFromOklabPoints(Session.ColorSequencePoints.Value)
-        local EncodedPoints = HttpService:JSONEncode(Session.ColorSequencePoints.Value)
-        local CLASS_APPLIERS = {
-            ColorSequence = function(instance)
-                pcall(function()
-                    instance.Color = NewSequence
-                    instance:SetAttribute(COLOR_SEQUENCE_ATTRIBUTE, EncodedPoints)
-                end)
-            end,
-            BasePart = function(instance)
-                PartAnimation.Ensure(instance, Bin)
-                instance:SetAttribute(COLOR_SEQUENCE_ATTRIBUTE, EncodedPoints)
-            end,
-        }
+        local CurrentPoints = Session.ColorSequencePoints:Get()
+        local NewSequence = Jian.ColorPoints.ToColorSequence(CurrentPoints)
+        local EncodedPoints = HttpService:JSONEncode(CurrentPoints)
 
         ChangeHistory.Record("Apply Color Sequence", function()
             for _, instance in SelectionQueries.GetPropertyEditTargets() do
-                if SelectionQueries.HasColorSequence(instance) then
-                    CLASS_APPLIERS.ColorSequence(instance)
-                elseif instance:IsA("BasePart") then
-                    CLASS_APPLIERS.BasePart(instance)
+                if instance:IsA("BasePart") then
+                    PartAnimation.Ensure(instance, Bin)
+                    instance:SetAttribute(COLOR_SEQUENCE_ATTRIBUTE, EncodedPoints)
+                elseif SelectionQueries.HasColorSequence(instance) and TrySetProperty(instance, "Color", NewSequence) then
+                    instance:SetAttribute(COLOR_SEQUENCE_ATTRIBUTE, EncodedPoints)
                 end
             end
         end)
     end
 
-    scope:OnChanged(States.CurrentlySelected, function()
-        if States.IsPickingInstance.Value then
-            return
-        end
-
+    scope:OnChanged(States.RawSelection, function()
         Session.ReadCurveState()
         Session.ReadColorSequenceState()
     end)
-    scope:OnChanged(Session.CurvePropertyText, Session.ReadCurveState)
-    Session.ReadColorSequenceState()
 
     return Session
 end

@@ -681,11 +681,11 @@ local function RefreshPathPreview()
     local Folder = GetPreviewFolder()
     local Candidates = {}
 
-    for _, instance in States.RawSelection.Value do
+    for _, instance in States.RawSelection:Get() do
         table.insert(Candidates, instance)
     end
 
-    for _, instance in States.CurrentlySelected.Value do
+    for _, instance in States.CurrentlySelected:Get() do
         table.insert(Candidates, instance)
     end
 
@@ -751,7 +751,7 @@ function EmitUtils:SetWidget(...)
 end
 
 function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
-    local SelectedInstances = forcedInstances or States.CurrentlySelected.Value
+    local SelectedInstances = forcedInstances or States.CurrentlySelected:Get()
     if typeof(SelectedInstances) ~= "table" or #SelectedInstances == 0 then
         return
     end
@@ -791,7 +791,7 @@ function EmitUtils:EnableRepeatEmit()
 
     RepeatEmitConnection = RunService.Heartbeat:Connect(function()
         local Delta = os.clock() - LastEmit
-        local RepeatEmitDelay = States.RepeatEmitDelay.Value
+        local RepeatEmitDelay = States.RepeatEmitDelay:Get()
 
         if RepeatEmitDelay <= 0 then
             return
@@ -801,8 +801,8 @@ function EmitUtils:EnableRepeatEmit()
             return
         end
 
-        if States.CurrentlySelected.Value and #States.CurrentlySelected.Value > 0 then
-            LastSelectedInstances = States.CurrentlySelected.Value
+        if States.CurrentlySelected:Get() and #States.CurrentlySelected:Get() > 0 then
+            LastSelectedInstances = States.CurrentlySelected:Get()
         end
 
         LastEmit = os.clock()

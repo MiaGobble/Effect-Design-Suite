@@ -1,86 +1,61 @@
 local ColorPickerWidget = {}
 
--- Constants
-local WIDGET_ID = "EffectDesignerSuiteColorPicker"
-
 -- Imports
 local Interface = script.Parent.Parent
-local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Seam = require(Packages:FindFirstChild("Seam"))
-local Jian = require(Packages:FindFirstChild("Jian"))
-local Components = Interface:FindFirstChild("Components")
-local Modules = Interface:FindFirstChild("Modules")
-local ColorPicker = require(Components:FindFirstChild("ColorPicker"))
-local EffectOps = require(Modules:FindFirstChild("EffectOps"))
+local Packages = Interface.Parent.Packages
+local Jian = require(Packages.Jian)
+local Seam = require(Packages.Seam)
 
-function ColorPickerWidget.Create(scope, session)
-    local Widget = scope:New(Jian.Widget, {
-        WidgetId = WIDGET_ID,
+function ColorPickerWidget.Create(scope : any, session : any)
+    session.ColorPickerWidget = scope:ListWidget({
+        WidgetId = "EffectDesignerSuiteColorPicker",
         Title = "Color Picker",
-        InitialDockState = Enum.InitialDockState.Float,
         InitialEnabled = false,
         OverridePreviousState = false,
         DefaultWidth = 260,
-        DefaultHeight = 260,
+        DefaultHeight = 270,
         MinimumWidth = 220,
-        MinimumHeight = 245,
-    }) :: DockWidgetPluginGui
-    Widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    session.ColorPickerWidget = Widget
+        MinimumHeight = 265,
 
-    scope:New(Jian.Background, {
-        Parent = Widget,
-    })
+        [Seam.Children] = {
+            scope:Text({
+                LayoutOrder = 1,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
 
-    local ColorPickerRoot = scope:New("Frame", {
-        Parent = Widget,
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-    })
+                Text = scope:Computed(function(use)
+                    local Index = use(session.ActiveColorPointIndex)
+                    local Point = if Index then use(session.ColorSequencePoints)[Index] else nil
 
-    scope:New(Jian.Text, {
-        Parent = ColorPickerRoot,
-        Position = UDim2.fromOffset(12, 8),
-        Size = UDim2.new(1, -24, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Text = scope:Computed(function(use)
-            local Index = use(session.ActiveColorPointIndex)
-            local Points = use(session.ColorSequencePoints)
-            local Point = Index and Points[Index] or nil
-            return if Point then string.format("Point at %.3f", Point.Time) else "Select a color point"
-        end),
-        Active = false,
-    })
+                    return if Point then string.format("Point at %.3f", Point.Time) else "Select a color point"
+                end),
+            }),
 
-    scope:New(ColorPicker, {
-        Parent = ColorPickerRoot,
-        Position = UDim2.fromOffset(12, 34),
-        Size = UDim2.new(1, -24, 0, 198),
-        Value = session.ColorPickerValue,
-        Active = scope:Computed(function(use)
-            return use(session.ActiveColorPointIndex) ~= nil
-        end),
+            scope:ColorPicker({
+                LayoutOrder = 2,
+                Value = session.ColorPickerValue,
+
+                Active = scope:Computed(function(use)
+                    return use(session.ActiveColorPointIndex) ~= nil
+                end),
+            }),
+        },
     })
 
     scope:OnChanged(session.ColorPickerValue, function()
-        if session.IsSyncingColorPicker then
+        local Color = session.ColorPickerValue:Get()
+        local Index = session.ActiveColorPointIndex:Get()
+        local Point = if Index then session.ColorSequencePoints:Get()[Index] else nil
+
+        -- Opening the picker also sets its color, which isn't an edit
+        if Point == nil or Jian.ColorPoints.ToColor3(Point) == Color then
             return
         end
 
-        local Index = session.ActiveColorPointIndex.Value
-        local ExistingPoint = Index and session.ColorSequencePoints.Value[Index] or nil
-        if not ExistingPoint then
-            return
-        end
-
-        local UpdatedPoints = table.clone(session.ColorSequencePoints.Value)
-        UpdatedPoints[Index] = EffectOps.Color3ToOklabPoint(session.ColorPickerValue.Value, ExistingPoint.Time)
-        session.ColorSequencePoints.Value = UpdatedPoints
+        local Points = table.clone(session.ColorSequencePoints:Get())
+        Points[Index] = Jian.ColorPoints.FromColor3(Color, Point.Time)
+        session.ColorSequencePoints:Set(Points)
     end)
-
-    return Widget
 end
 
 return ColorPickerWidget
