@@ -17,5 +17,6 @@ States.EmitStartTime = Scope:Value(-math.huge)
 States.EmitEndTime = Scope:Value(-math.huge)
 States.IsPickingInstance = Scope:Value(false)
 States.IsPreviewingPaths = Scope:Value(false)
+States.LibraryEntries = Scope:Value({})
 
 return States

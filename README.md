@@ -14,6 +14,9 @@ Use animation indicators to create bezier curves and tweens for attachments and 
 ## Start from a preset
 Browse over 5,700 open-source flipbooks and static textures, sorted by category. Insert one as a new ParticleEmitter, or replace the texture on the ParticleEmitters, Beams, and Trails you have selected.
 
+## Save what you make
+Save curves, color sequences, and whole effects to your own library, then use them again in any place you open on the same computer.
+
 ## Color beautifully
 Create custom color sequences in the Oklab color space, which has more transitions between keypoints, allowing for a more natural and pretty look to your effects.
 

@@ -5,6 +5,7 @@ local Modules = script.Modules
 local Widgets = script.Widgets
 local SelectionQueries = require(Modules.SelectionQueries)
 local EditorSession = require(Modules.EditorSession)
+local Library = require(Modules.Library)
 local Core = require(Widgets.Core)
 local Editing = require(Widgets.Editing)
 local Advanced = require(Widgets.Advanced)
@@ -18,6 +19,7 @@ function Interface:Init(scope : any) : {[string] : DockWidgetPluginGui}
     local Selection = SelectionQueries.Create(scope)
     local Session = EditorSession.Create(scope)
 
+    Library.Refresh()
     ColorPicker.Create(scope, Session)
     CurveEditor.Create(scope, Session)
     ColorSequence.Create(scope, Session, Selection)

@@ -13,6 +13,8 @@ const GAP = 12
 const NAVIGATION_WIDTH = 140
 const PREVIEW_WIDTH = 240
 const HINT_HEIGHT = 30
+const PRESETS_HINT = "Insert creates a ParticleEmitter. Replace applies to selected ParticleEmitters, Beams, and Trails."
+const SAVED_EFFECTS_HINT = "Save keeps a copy of the selected effect. Insert adds it to any place you open on this computer."
 const CARD_SIZE = Vector2.new(188, 76)
 const CARDS_PER_FRAME = 60
 const LOAD_DELAY = 0.1 -- Lets the loading overlay show before the catalog blocks the thread
@@ -36,11 +38,15 @@ const ContentProvider = game:GetService("ContentProvider")
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
+local Modules = Interface.Modules
 local States = require(Bin.Objects.States)
 local Jian = require(Bin.Packages.Jian)
 local Seam = require(Bin.Packages.Seam)
 local AssetUtils = require(Interface.AssetUtils)
-local ChangeHistory = require(Interface.Modules.ChangeHistory)
+local ChangeHistory = require(Modules.ChangeHistory)
+local Library = require(Modules.Library)
+local LibrarySection = require(Modules.LibrarySection)
+local SavedEffects = require(Modules.SavedEffects)
 
 local function GetTexture(asset : Asset) : string
     return `rbxassetid://{asset.TextureId}`
@@ -306,30 +312,39 @@ local function HasSearchResults(browser : any, category : string?, searchText : 
     return false
 end
 
+local function CreateNavigationButton(scope : any, layoutOrder : number, text : any, isSelected : any, onActivated : () -> ()) : TextButton
+    return scope:TextButton({
+        LayoutOrder = layoutOrder,
+        Size = UDim2.new(1, 0, 0, 30),
+        Text = text,
+
+        [Seam.OnEvent "Activated"] = onActivated,
+
+        [Seam.Children] = {
+            CreateSelectionBar(scope, isSelected, {
+                Size = UDim2.new(0, 3, 1, 0),
+            }),
+        },
+    })
+end
+
 local function LoadCatalog(scope : any, browser : any)
     browser.Catalog = AssetUtils:GetAssetCatalog()
 
     for index, category in browser.Catalog.Categories do
-        scope:TextButton({
-            Parent = browser.Navigation,
-            LayoutOrder = index,
-            Size = UDim2.new(1, 0, 0, 30),
-            Text = `{category} ({#browser.Catalog.AssetsByCategory[category]})`,
+        local Text = `{category} ({#browser.Catalog.AssetsByCategory[category]})`
 
-            [Seam.OnEvent "Activated"] = function()
-                if browser.Category:Get() ~= category then
-                    ShowCategory(scope, browser, category)
-                end
-            end,
+        local IsSelected = scope:Computed(function(use)
+            return use(browser.Category) == category and not use(browser.IsShowingSaved)
+        end)
 
-            [Seam.Children] = {
-                CreateSelectionBar(scope, scope:Computed(function(use)
-                    return use(browser.Category) == category
-                end), {
-                    Size = UDim2.new(0, 3, 1, 0),
-                }),
-            },
-        })
+        CreateNavigationButton(scope, index, Text, IsSelected, function()
+            browser.IsShowingSaved:Set(false)
+
+            if browser.Category:Get() ~= category then
+                ShowCategory(scope, browser, category)
+            end
+        end).Parent = browser.Navigation
     end
 
     ShowCategory(scope, browser, browser.Catalog.Categories[1])
@@ -374,6 +389,7 @@ local function CreatePreviewCard(scope : any, browser : any, selection : any) : 
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, 0, HINT_HEIGHT),
         Size = UDim2.fromOffset(PREVIEW_WIDTH, 0),
+        Visible = scope:Not(browser.IsShowingSaved),
 
         [Seam.Children] = {
             scope:Text({
@@ -409,6 +425,33 @@ local function CreatePreviewCard(scope : any, browser : any, selection : any) : 
     })
 end
 
+local function CreateSavedEffectsPage(scope : any, browser : any, selection : any) : ScrollingFrame
+    return scope:ScrollingList({
+        Position = UDim2.fromOffset(NAVIGATION_WIDTH + GAP, HINT_HEIGHT),
+        Size = UDim2.new(1, -NAVIGATION_WIDTH - GAP, 1, -HINT_HEIGHT),
+        Visible = browser.IsShowingSaved,
+
+        [Seam.OnEvent "MouseEnter"] = Library.Refresh,
+
+        [Seam.Children] = LibrarySection.CreateList(scope, {
+            Kind = "Effect",
+            CanSave = selection.HasEditableSelection,
+            Read = SavedEffects.Read,
+            Use = SavedEffects.Insert,
+
+            GetDefaultName = function()
+                return States.RawSelection:Get()[1].Name
+            end,
+
+            CreateButton = function(buttonScope, _, properties)
+                properties.Text = "Insert"
+
+                return buttonScope:TextButton(properties)
+            end,
+        }),
+    })
+end
+
 function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
     local Browser = {
         Catalog = nil,
@@ -421,6 +464,7 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
         LoadedTextures = {},
         LoadProgress = scope:Value(0),
         IsLoading = scope:Value(true),
+        IsShowingSaved = scope:Value(false),
 
         Navigation = scope:ScrollingList({
             Position = UDim2.fromOffset(0, HINT_HEIGHT),
@@ -452,6 +496,10 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
         }),
     }
 
+    CreateNavigationButton(scope, 0, "Saved Effects", Browser.IsShowingSaved, function()
+        Browser.IsShowingSaved:Set(true)
+    end).Parent = Browser.Navigation
+
     local Widget = scope:Widget({
         WidgetId = "EffectDesignerSuiteAssets",
         Title = "Effect Designer Suite — Presets",
@@ -475,10 +523,13 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
             scope:Padding({}),
 
             scope:Text({
-                Text = "Insert creates a ParticleEmitter. Replace applies to selected ParticleEmitters, Beams, and Trails.",
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 Active = false,
+
+                Text = scope:Computed(function(use)
+                    return if use(Browser.IsShowingSaved) then SAVED_EFFECTS_HINT else PRESETS_HINT
+                end),
             }),
 
             Browser.Navigation,
@@ -487,6 +538,7 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
                 Position = UDim2.fromOffset(NAVIGATION_WIDTH + GAP, HINT_HEIGHT),
                 Size = UDim2.new(1, -NAVIGATION_WIDTH - PREVIEW_WIDTH - GAP * 2, 1, -HINT_HEIGHT),
                 BackgroundTransparency = 1,
+                Visible = scope:Not(Browser.IsShowingSaved),
 
                 [Seam.Children] = {
                     scope:SearchBox({
@@ -519,6 +571,7 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
             }),
 
             CreatePreviewCard(scope, Browser, selection),
+            CreateSavedEffectsPage(scope, Browser, selection),
         },
     })
 
