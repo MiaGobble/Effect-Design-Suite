@@ -15,7 +15,9 @@ local PlayEffect = require(Bin.PlaybackModules:FindFirstChild("PlayEffect"))
 local States = require(Objects:FindFirstChild("States"))
 local Packages = Bin:FindFirstChild("Packages")
 local Seam = require(Packages:FindFirstChild("Seam"))
-local WorldSpaceAcceleration = require(script.Parent:FindFirstChild("Modules"):FindFirstChild("WorldSpaceAcceleration"))
+local Modules = script.Parent:FindFirstChild("Modules")
+local EffectTiming = require(Modules:FindFirstChild("EffectTiming"))
+local WorldSpaceAcceleration = require(Modules:FindFirstChild("WorldSpaceAcceleration"))
 
 -- Variables
 local RepeatEmitConnection = nil
@@ -758,7 +760,10 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
         return
     end
 
-    States.EmitStartTime:Set(os.clock())
+    local StartTime = os.clock()
+    local LongestDuration = 0
+
+    States.EmitStartTime:Set(StartTime)
 
     for _, instance in SelectedInstances do
         if instance:IsA("ParticleEmitter") then
@@ -768,7 +773,14 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
             WorldSpaceAcceleration.WatchEmitPreview(instance, Duration)
         end
 
-        local _, WidgetParentPayload = PlayEffect(instance, true)
+        local EffectDuration, WidgetParentPayload = PlayEffect(instance, true)
+
+        -- PlayEffect knows how long effect modules last, and EffectTiming knows how long trails take to fade
+        if EffectTiming.IsTimed(instance) then
+            LongestDuration = math.max(LongestDuration, EffectDuration, EffectTiming.GetEndTime(instance))
+        else
+            LongestDuration = math.max(LongestDuration, EffectDuration)
+        end
 
         if WidgetParentPayload then
             for _, payload in WidgetParentPayload do
@@ -783,6 +795,8 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
             end
         end
     end
+
+    States.EmitEndTime:Set(StartTime + LongestDuration)
 end
 
 function EmitUtils:EnableRepeatEmit()

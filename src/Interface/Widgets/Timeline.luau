@@ -424,7 +424,7 @@ local function CreatePlayhead(scope : any, timeline : any)
         end),
 
         Visible = scope:Rendered(function()
-            return GetAlpha() <= 1
+            return os.clock() < States.EmitEndTime:Get() and GetAlpha() <= 1
         end),
     })
 end

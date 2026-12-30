@@ -118,6 +118,12 @@ function EffectTiming.Read(instance : Instance) : Timing
     }
 end
 
+function EffectTiming.GetEndTime(instance : Instance) : number
+    local Timing = EffectTiming.Read(instance)
+
+    return Timing.Delay + Timing.Duration + Timing.Tail
+end
+
 function EffectTiming.Write(instance : Instance, name : string, value : number)
     if not IsIndicator(instance) then
         instance:SetAttribute(ATTRIBUTE_NAMES[name], value)
