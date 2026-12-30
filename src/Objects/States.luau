@@ -13,6 +13,7 @@ States.PrimarySelected = Scope:Value(nil)
 States.IsEffectModule = Scope:Value(false)
 States.RepeatEmit = Scope:Value(false)
 States.RepeatEmitDelay = Scope:Value(1)
+States.EmitStartTime = Scope:Value(-math.huge)
 States.IsPickingInstance = Scope:Value(false)
 
 return States

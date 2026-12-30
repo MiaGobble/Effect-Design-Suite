@@ -9,6 +9,7 @@ local Core = require(Widgets.Core)
 local Editing = require(Widgets.Editing)
 local Advanced = require(Widgets.Advanced)
 local Presets = require(Widgets.Presets)
+local Timeline = require(Widgets.Timeline)
 local ColorPicker = require(Widgets.ColorPicker)
 local CurveEditor = require(Widgets.CurveEditor)
 local ColorSequence = require(Widgets.ColorSequence)
@@ -25,6 +26,7 @@ function Interface:Init(scope : any) : {[string] : DockWidgetPluginGui}
         Editing = Editing.Create(scope, Selection),
         Advanced = Advanced.Create(scope, Selection),
         Presets = Presets.Create(scope, Selection),
+        Timeline = Timeline.Create(scope),
     }
 
     return {

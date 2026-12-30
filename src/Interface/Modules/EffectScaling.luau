@@ -28,44 +28,8 @@ local Modules = script.Parent
 local ChangeHistory = require(Modules.ChangeHistory)
 local EffectOps = require(Modules.EffectOps)
 local PartAnimation = require(Modules.PartAnimation)
+local SelectionQueries = require(Modules.SelectionQueries)
 local WorldSpaceAcceleration = require(Modules.WorldSpaceAcceleration)
-
-local function IsInside(instance : Instance?, roots : {Instance}) : boolean
-    for _, root in roots do
-        if instance and (instance == root or instance:IsDescendantOf(root)) then
-            return true
-        end
-    end
-
-    return false
-end
-
--- Leaves out services, and instances inside another selected instance, which would be scaled twice
-local function GetRoots(instances : {Instance}) : {Instance}
-    local Roots = {}
-
-    for _, instance in instances do
-        if instance.Parent and instance.Parent ~= game and not IsInside(instance.Parent, instances) then
-            table.insert(Roots, instance)
-        end
-    end
-
-    return Roots
-end
-
-local function GetEffectInstances(roots : {Instance}) : {Instance}
-    local Instances = {}
-
-    for _, root in roots do
-        table.insert(Instances, root)
-
-        for _, descendant in root:GetDescendants() do
-            table.insert(Instances, descendant)
-        end
-    end
-
-    return Instances
-end
 
 local function MultiplyAttribute(instance : Instance, name : string, multiplier : number)
     local Value = instance:GetAttribute(name)
@@ -108,7 +72,7 @@ local function ScaleRemaining(instance : any, multiplier : number, roots : {Inst
     if instance:IsA("ParticleEmitter") then
         MultiplyAttribute(instance, WorldSpaceAcceleration.ATTRIBUTE_VECTOR, multiplier)
         MultiplySavedCurve(instance, "Size", multiplier)
-    elseif instance:IsA("Trail") and not IsInside(instance.Attachment0, roots) then
+    elseif instance:IsA("Trail") and not SelectionQueries.IsInside(instance.Attachment0, roots) then
         -- The distance between the attachments sets the width, so it only needs scaling when they didn't move
         instance.WidthScale = EffectOps.ApplyToValue(instance.WidthScale, multiplier, "multiply")
         MultiplySavedCurve(instance, "WidthScale", multiplier)
@@ -146,13 +110,13 @@ function EffectScaling.ApplySize(multiplier : number, instances : {Instance})
     end
 
     ChangeHistory.Record("Resize Effect", function()
-        local Roots = GetRoots(instances)
+        local Roots = SelectionQueries.GetRoots(instances)
 
         for _, root in Roots do
             ScaleRoot(root, multiplier)
         end
 
-        for _, instance in GetEffectInstances(Roots) do
+        for _, instance in SelectionQueries.GetInstancesInside(Roots) do
             ScaleRemaining(instance, multiplier, Roots)
         end
     end)
@@ -164,7 +128,7 @@ function EffectScaling.ApplySpeed(multiplier : number, instances : {Instance})
     end
 
     ChangeHistory.Record("Change Effect Speed", function()
-        for _, instance in GetEffectInstances(GetRoots(instances)) do
+        for _, instance in SelectionQueries.GetInstancesInside(SelectionQueries.GetRoots(instances)) do
             ScaleSpeed(instance, multiplier)
         end
     end)

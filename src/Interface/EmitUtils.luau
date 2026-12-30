@@ -758,6 +758,8 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
         return
     end
 
+    States.EmitStartTime:Set(os.clock())
+
     for _, instance in SelectedInstances do
         if instance:IsA("ParticleEmitter") then
             local Duration = (instance:GetAttribute("EmitDuration") or 0)

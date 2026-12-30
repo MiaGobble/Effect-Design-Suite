@@ -10,6 +10,8 @@ const ChangeHistoryService = game:GetService("ChangeHistoryService")
 local RecordingDepth = 0
 local OpenEdit = nil
 
+ChangeHistory.IsEditHeld = false
+
 local function RunChange(name : string, callback : () -> any) : (boolean, any)
     RecordingDepth += 1
     local Success, Result = pcall(callback)
@@ -64,6 +66,15 @@ function ChangeHistory.Record(name : string, callback : () -> any) : any
     return if Success then Result else nil
 end
 
+-- A held edit stays open through pauses, so holding still during a drag doesn't split it
+local function FinishAfterPause()
+    if ChangeHistory.IsEditHeld then
+        OpenEdit.PauseThread = task.delay(EDIT_PAUSE, FinishAfterPause)
+    else
+        ChangeHistory.FinishEdit()
+    end
+end
+
 -- Edits with the same name share one undo step until there is a pause, so dragging a number is one step
 function ChangeHistory.RecordEdit(name : string, callback : () -> any)
     if OpenEdit and OpenEdit.Name ~= name then
@@ -87,7 +98,7 @@ function ChangeHistory.RecordEdit(name : string, callback : () -> any)
         }
     end
 
-    OpenEdit.PauseThread = task.delay(EDIT_PAUSE, ChangeHistory.FinishEdit)
+    OpenEdit.PauseThread = task.delay(EDIT_PAUSE, FinishAfterPause)
     RunChange(name, callback)
 end
 

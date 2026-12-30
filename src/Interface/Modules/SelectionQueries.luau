@@ -58,6 +58,43 @@ function SelectionQueries.CanEditColorSequence(instance)
     return SelectionQueries.HasColorSequence(instance) or instance:IsA("BasePart")
 end
 
+function SelectionQueries.IsInside(instance : Instance?, roots : {Instance}) : boolean
+    for _, root in roots do
+        if instance and (instance == root or instance:IsDescendantOf(root)) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Leaves out services, and instances inside another selected instance, which would count twice
+function SelectionQueries.GetRoots(instances : {Instance}) : {Instance}
+    local Roots = {}
+
+    for _, instance in instances do
+        if instance.Parent and instance.Parent ~= game and not SelectionQueries.IsInside(instance.Parent, instances) then
+            table.insert(Roots, instance)
+        end
+    end
+
+    return Roots
+end
+
+function SelectionQueries.GetInstancesInside(roots : {Instance}) : {Instance}
+    local Instances = {}
+
+    for _, root in roots do
+        table.insert(Instances, root)
+
+        for _, descendant in root:GetDescendants() do
+            table.insert(Instances, descendant)
+        end
+    end
+
+    return Instances
+end
+
 local function FormatCount(count : number, noun : string) : string
     return if count == 1 then `1 {noun}` else `{count} {noun}s`
 end

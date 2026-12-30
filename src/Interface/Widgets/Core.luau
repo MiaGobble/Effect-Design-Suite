@@ -3,7 +3,7 @@ local Core = {}
 -- Constants
 const WARNING_COLOR = Color3.fromRGB(255, 196, 72)
 const DRAG_HANDLE = "↔"
-const TOOL_NAMES = {"Editing", "Advanced", "Presets"}
+const TOOL_NAMES = {"Timeline", "Editing", "Advanced", "Presets"}
 
 -- Defaults are what PlayEffect uses while an attribute isn't set
 const EMIT_ATTRIBUTES = {
