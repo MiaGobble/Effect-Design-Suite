@@ -29,3 +29,10 @@ https://create.roblox.com/store/asset/109890065116916/Effect-Designer-Suite
 <img src="./img/fie-rating.png" alt="Alt Text" width="88" height="84">
 
 **FIE:** Frequent AI usage for implementation, impacting experience.
+
+## Build from source
+You can build the test plugin from source by running this command:
+
+```sh
+rojo build default.project.json --plugin EffectDesignerSuite.rbxm --watch
+```
