@@ -203,7 +203,7 @@ function EditorSession.Create(scope : any)
         ColorPickerValue = scope:Value(Color3.new(1, 1, 1)),
         SavedCurve = scope:Value({Points = Points, Min = MinRange, Max = MaxRange}),
         SavedColorPoints = scope:Value(WHITE_COLOR_POINTS),
-        Clipboard = scope:Value({}), -- Holds the copied value in a table, because states keep the type of their first value
+        Clipboard = scope:Value({}), -- Holds the copied Value or Look in a table, because states keep the type of their first value
         CurveEditorWidget = nil,
         ColorSequenceWidget = nil,
         ColorPickerWidget = nil,

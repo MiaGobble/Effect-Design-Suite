@@ -10,44 +10,6 @@ PropertyMaps.CONFIGURABLE_CLASSES = {
     Trail = true,
 }
 
-PropertyMaps.COPY_PROPERTIES_BY_CLASS = {
-    ParticleEmitter = {
-        "Size",
-        "Color",
-        "Transparency",
-        "Speed",
-        "Acceleration",
-        "Lifetime",
-        "Rate",
-        "LightEmission",
-        "LightInfluence",
-        "Texture",
-    },
-    Beam = {
-        "Color",
-        "Transparency",
-        "Width0",
-        "Width1",
-        "Texture",
-        "TextureLength",
-        "TextureSpeed",
-        "Brightness",
-    },
-    Trail = {
-        "Color",
-        "Transparency",
-        "WidthScale",
-        "Texture",
-        "Brightness",
-    },
-    Attachment = {
-        "Position",
-        "Orientation",
-        "Axis",
-        "SecondaryAxis",
-    },
-}
-
 PropertyMaps.CURVE_PROPERTIES_BY_CLASS = {
     ParticleEmitter = {
         "Size",
@@ -56,7 +18,6 @@ PropertyMaps.CURVE_PROPERTIES_BY_CLASS = {
     },
     Beam = {
         "Transparency",
-        "WidthScale",
     },
     Trail = {
         "Transparency",
@@ -149,7 +110,6 @@ PropertyMaps.DISPLAY_PROPERTIES_BY_CLASS = {
         "Transparency",
         "Width0",
         "Width1",
-        "WidthScale",
         "Texture",
         "TextureLength",
         "TextureSpeed",

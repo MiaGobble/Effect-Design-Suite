@@ -36,6 +36,7 @@ local PropertyValues = require(script.Parent.PropertyValues)
 local EditorSession = require(script.Parent.EditorSession)
 local SelectionQueries = require(script.Parent.SelectionQueries)
 local ChangeHistory = require(script.Parent.ChangeHistory)
+local EffectLooks = require(script.Parent.EffectLooks)
 
 local function ReadProperty(instance : any, property : string) : any
     local Success, Value = pcall(function()
@@ -478,13 +479,52 @@ local function CreateRows(scope : any, session : any, instance : any, searchText
     return Rows, Titles
 end
 
+local function CreateLookButtons(scope : any, clipboard : any) : Frame
+    return scope:Row({
+        LayoutOrder = 2,
+
+        [Seam.Children] = {
+            scope:TextButton({
+                LayoutOrder = 1,
+                Size = UDim2.new(0.5, -4, 1, 0),
+                Text = "Copy All",
+
+                Active = scope:Computed(function(use)
+                    return EffectLooks.CanCopy(use(States.RawSelection)[1])
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    clipboard:Set({Look = EffectLooks.Read(States.RawSelection:Get()[1])})
+                end,
+            }),
+
+            scope:TextButton({
+                LayoutOrder = 2,
+                Size = UDim2.new(0.5, -4, 1, 0),
+                Text = "Paste All",
+
+                Active = scope:Computed(function(use)
+                    local Inspected = use(States.RawSelection)[1]
+                    local Look = use(clipboard).Look
+
+                    return Inspected ~= nil and Look ~= nil and Look.ClassName == Inspected.ClassName
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    EffectLooks.Apply(clipboard:Get().Look, SelectionQueries.GetPropertyEditTargets())
+                end,
+            }),
+        },
+    })
+end
+
 function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Frame
     local SearchText = scope:Value("")
     local RowTitles = scope:Value({})
     local InspectorScope = nil
 
     local RowList = scope:New("Frame", {
-        LayoutOrder = 2,
+        LayoutOrder = 3,
         Size = UDim2.fromScale(1, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundTransparency = 1,
@@ -530,10 +570,11 @@ function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Fra
                 PlaceholderText = "Search properties",
             }),
 
+            CreateLookButtons(scope, properties.Session.Clipboard),
             RowList,
 
             scope:Text({
-                LayoutOrder = 3,
+                LayoutOrder = 4,
                 Text = "No properties match your search",
                 Active = false,
 
