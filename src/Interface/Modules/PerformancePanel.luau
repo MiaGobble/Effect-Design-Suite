@@ -3,6 +3,8 @@ local PerformancePanel = {}
 -- Constants
 const MAXIMUM_LISTED = 8
 
+PerformancePanel.WARNING_COLOR = Color3.fromRGB(255, 196, 72)
+
 -- Services
 const SelectionService = game:GetService("Selection")
 
@@ -39,41 +41,6 @@ local function QueueUpdate(binding : any)
         binding.IsUpdateQueued = false
         binding.Report:Set(ParticleEstimates.GetReport(GetSelectedEmitters()))
     end)
-end
-
-local function BindReport(scope : any) : any
-    local SelectionScope = nil
-
-    local Binding = {
-        Report = scope:Value(ParticleEstimates.GetReport({})),
-        IsUpdateQueued = false,
-    }
-
-    scope:OnChanged(States.CurrentlySelected, function()
-        if SelectionScope then
-            SelectionScope:Destroy()
-        end
-
-        SelectionScope = scope:InnerScope()
-
-        for _, emitter in GetSelectedEmitters() do
-            EffectTiming.Observe(SelectionScope, emitter, function()
-                QueueUpdate(Binding)
-            end)
-        end
-
-        QueueUpdate(Binding)
-    end)
-
-    return Binding.Report
-end
-
-local function GetTitle(report : ParticleEstimates.Report, formatCount : (count : number, noun : string) -> string) : string
-    if #report.Estimates == 0 then
-        return "Performance: no particles"
-    end
-
-    return `Performance: {if report.IsHeavy then "heavy, " else ""}about {formatCount(report.Total, "particle")}`
 end
 
 local function GetWarnings(report : ParticleEstimates.Report, formatCount : (count : number, noun : string) -> string) : string
@@ -124,54 +91,73 @@ local function CreateText(scope : any, layoutOrder : number, text : any, propert
     return Seam.New(Label, properties)
 end
 
-function PerformancePanel.Create(scope : any, layoutOrder : number, selection : any, warningColor : Color3) : Frame
-    local Report = BindReport(scope)
+function PerformancePanel.BindReport(scope : any) : any
+    local SelectionScope = nil
 
-    return scope:ListSection({
-        LayoutOrder = layoutOrder,
-        Visible = selection.HasEditableSelection,
+    local Binding = {
+        Report = scope:Value(ParticleEstimates.GetReport({})),
+        IsUpdateQueued = false,
+    }
 
-        Text = scope:Computed(function(use)
-            return GetTitle(use(Report), selection.FormatCount)
-        end),
+    scope:OnChanged(States.CurrentlySelected, function()
+        if SelectionScope then
+            SelectionScope:Destroy()
+        end
 
+        SelectionScope = scope:InnerScope()
+
+        for _, emitter in GetSelectedEmitters() do
+            EffectTiming.Observe(SelectionScope, emitter, function()
+                QueueUpdate(Binding)
+            end)
+        end
+
+        QueueUpdate(Binding)
+    end)
+
+    return Binding.Report
+end
+
+function PerformancePanel.Create(scope : any, report : any, selection : any, properties : {[any] : any}) : Frame
+    local Card = scope:Card({
         [Seam.Children] = {
-            -- Buttons that move or appear while the section resizes stop taking clicks, so the only one stays at the top
-            scope:TextButton({
-                LayoutOrder = 1,
-                Size = UDim2.new(1, 0, 0, 30),
-                Text = "Select Heaviest Emitter",
-
-                Active = scope:Computed(function(use)
-                    return #use(Report).Estimates > 1
-                end),
-
-                [Seam.OnEvent "Activated"] = function()
-                    SelectionService:Set({Report:Get().Estimates[1].Emitter})
-                end,
+            CreateText(scope, 1, scope:Computed(function(use)
+                return GetWarnings(use(report), selection.FormatCount)
+            end), {
+                TextColor3 = PerformancePanel.WARNING_COLOR,
             }),
 
             CreateText(scope, 2, scope:Computed(function(use)
-                return GetWarnings(use(Report), selection.FormatCount)
-            end), {
-                TextColor3 = warningColor,
-            }),
-
-            CreateText(scope, 3, scope:Computed(function(use)
-                return GetEstimateList(use(Report), selection.FormatCount)
+                return GetEstimateList(use(report), selection.FormatCount)
             end), {
                 LineHeight = 1.3,
             }),
 
             scope:Text({
-                LayoutOrder = 4,
+                LayoutOrder = 3,
                 Text = "The most particles alive at once: rate × lifetime, plus the emit count.",
                 TextWrapped = true,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 Active = false,
             }),
+
+            scope:TextButton({
+                LayoutOrder = 4,
+                Size = UDim2.new(1, 0, 0, 28),
+                Text = "Select Heaviest Emitter",
+
+                Visible = scope:Computed(function(use)
+                    return #use(report).Estimates > 1
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    SelectionService:Set({report:Get().Estimates[1].Emitter})
+                end,
+            }),
         },
     })
+
+    return Seam.New(Card, properties)
 end
 
 return PerformancePanel

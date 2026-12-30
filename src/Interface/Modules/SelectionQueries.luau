@@ -173,6 +173,17 @@ function SelectionQueries.Create(scope)
         return false
     end)
 
+    -- Every part counts as selected, but only what is inside of it can be emitted
+    local HasEffectSelection = scope:Computed(function(use)
+        for _, instance in use(States.CurrentlySelected) do
+            if not instance:IsA("BasePart") then
+                return true
+            end
+        end
+
+        return false
+    end)
+
     local HasRawSelection = scope:Computed(function(use)
         return #use(States.RawSelection) > 0
     end)
@@ -190,6 +201,7 @@ function SelectionQueries.Create(scope)
         HasEditableSelection = HasEditableSelection,
         HasConfigurableSelection = HasConfigurableSelection,
         HasEmitAttributeSelection = HasEmitAttributeSelection,
+        HasEffectSelection = HasEffectSelection,
         HasRawSelection = HasRawSelection,
         HasColorSequenceSelection = HasColorSequenceSelection,
         HasParticleEmitterSelection = IsPositive(scope, ParticleEmitterCount),
