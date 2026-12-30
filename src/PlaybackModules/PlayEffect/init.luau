@@ -7,6 +7,9 @@
     
     Returns the total duration of the effect as a number.
 
+    The StopEffect module inside this one stops an effect early.
+    The PlayPooledEffect module inside this one plays a reused copy of an effect.
+
     API:
         PlayEffect : (Bin : Instance) -> number
     
@@ -31,6 +34,7 @@ local ATTRIBUTE_EMIT_COUNT = "EmitCount"
 local ANIMATION_TYPE_TWEEN = "Tween"
 local ANIMATION_TYPE_BEZIER = "Bezier"
 local MINIMUM_TWEEN_TIME = 0.0001
+local SOUND_LOAD_TIMEOUT = 10
 
 -- Services
 local RunService = game:GetService("RunService")
@@ -39,12 +43,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 -- Imports
 local Bezier = require(script:FindFirstChild("Bezier"))
+local ActivePlays = require(script:FindFirstChild("ActivePlays"))
 
 -- Variables
-local ActiveTasks = {}
-local EmitterStopTasks = {}
-local ActiveMoverDrivers = setmetatable({}, {__mode = "k"})
-local ActiveMoverRestores = setmetatable({}, {__mode = "k"})
+local LatestEmitterPlays = setmetatable({}, {__mode = "k"})
+local MoverDriverStops = setmetatable({}, {__mode = "k"})
 
 -- Get time from tween info
 local function GetTimeFromTweenInfo(tweenInfo : TweenInfo)
@@ -174,29 +177,21 @@ local function SetMoverCFrame(mover : Instance, worldCFrame : CFrame)
 end
 
 local function StopMoverDriver(mover : Instance)
-    local Existing = ActiveMoverDrivers[mover]
-    if Existing then
-        Existing:Disconnect()
-        ActiveMoverDrivers[mover] = nil
-    end
-
-    local Restore = ActiveMoverRestores[mover]
-    if Restore then
-        ActiveMoverRestores[mover] = nil
-        Restore()
+    local Stop = MoverDriverStops[mover]
+    if Stop then
+        MoverDriverStops[mover] = nil
+        Stop()
     end
 end
 
-local function DriveMoverAlpha(mover : Instance, tweenStyle : TweenInfo, onAlpha : (number) -> (), onFinished : (() -> ())?) : number
+local function DriveMoverAlpha(indicator : Instance, mover : Instance, tweenStyle : TweenInfo, onAlpha : (number) -> (), onFinished : (() -> ())?) : number
     StopMoverDriver(mover)
 
     local TotalDuration = GetTimeFromTweenInfo(tweenStyle)
     local StartClock = os.clock()
     onAlpha(0)
-    ActiveMoverRestores[mover] = onFinished
 
-    local Connection
-    Connection = RunService.Heartbeat:Connect(function()
+    local Connection = RunService.Heartbeat:Connect(function()
         if not mover.Parent then
             StopMoverDriver(mover)
             return
@@ -221,14 +216,7 @@ local function DriveMoverAlpha(mover : Instance, tweenStyle : TweenInfo, onAlpha
         if Finished or Elapsed >= TotalDuration then
             local FinalLinear = if Reverses then 0 else 1
             onAlpha(TweenService:GetValue(FinalLinear, tweenStyle.EasingStyle, tweenStyle.EasingDirection))
-            Connection:Disconnect()
-            ActiveMoverDrivers[mover] = nil
-
-            local Restore = ActiveMoverRestores[mover]
-            ActiveMoverRestores[mover] = nil
-            if Restore then
-                Restore()
-            end
+            StopMoverDriver(mover)
             return
         end
 
@@ -240,7 +228,19 @@ local function DriveMoverAlpha(mover : Instance, tweenStyle : TweenInfo, onAlpha
         onAlpha(TweenService:GetValue(Linear, tweenStyle.EasingStyle, tweenStyle.EasingDirection))
     end)
 
-    ActiveMoverDrivers[mover] = Connection
+    local Remove = ActivePlays.Add(indicator, function()
+        StopMoverDriver(mover)
+    end)
+
+    MoverDriverStops[mover] = function()
+        Connection:Disconnect()
+        Remove()
+
+        if onFinished then
+            onFinished()
+        end
+    end
+
     return TotalDuration
 end
 
@@ -312,7 +312,7 @@ local function AnimateTween(host : Instance)
     if mover:IsA("BasePart") then
         StopMoverDriver(mover)
         local OriginalCFrame = mover.CFrame
-        return DriveMoverAlpha(mover, tweenStyle, function(alpha)
+        return DriveMoverAlpha(AnimationIndicator, mover, tweenStyle, function(alpha)
             mover.CFrame = OriginCFrame:Lerp(TargetCFrame, alpha)
         end, function()
             if mover.Parent then
@@ -326,6 +326,10 @@ local function AnimateTween(host : Instance)
         CFrame = GetMoverLocalCFrame(mover, TargetCFrame)
     })
     Tween:Play()
+
+    Tween.Completed:Once(ActivePlays.Add(AnimationIndicator, function()
+        Tween:Cancel()
+    end))
 
     return GetTimeFromTweenInfo(tweenStyle)
 end
@@ -414,7 +418,7 @@ local function AnimateBezier(host : Instance)
         OriginalCFrame = mover.CFrame
     end
 
-    return DriveMoverAlpha(mover, tweenStyle, function(alpha)
+    return DriveMoverAlpha(AnimationIndicator, mover, tweenStyle, function(alpha)
         local Position = BezierCurve:CalculatePositionAt(alpha)
         SetMoverCFrame(mover, MakeWorldCFrame(Position, SampleRotationCFrame(Rotations, alpha)))
     end, if OriginalCFrame then function()
@@ -474,6 +478,11 @@ local function ResolvePartAnimationModule(part : Instance)
     return nil
 end
 
+-- The reference can lose its value, so this only checks that it exists
+local function IsAnimatedPart(part : Instance) : boolean
+    return (part:FindFirstChild(PART_ANIMATION_REFERENCE) or part:FindFirstChild(PART_ANIMATION_MODULE)) ~= nil
+end
+
 local function IsPartAnimationModule(this : Instance)
     local Parent = this.Parent
     if not Parent or not Parent:IsA("BasePart") then
@@ -483,7 +492,15 @@ local function IsPartAnimationModule(this : Instance)
     return ResolvePartAnimationModule(Parent) == this
 end
 
-local function PlayVisualEffectModule(moduleScript : ModuleScript, parent : Instance) : number?
+local function CleanUpEffectModule(module : any, parent : Instance)
+    local Success, Error = pcall(module.Cleanup, parent)
+
+    if not Success then
+        warn(`{Error} {debug.traceback()}`)
+    end
+end
+
+local function PlayVisualEffectModule(this : Instance, moduleScript : ModuleScript, parent : Instance) : number?
     local Duplicate = moduleScript:Clone()
     Duplicate.Parent = script
 
@@ -531,23 +548,121 @@ local function PlayVisualEffectModule(moduleScript : ModuleScript, parent : Inst
     end
     Delay = Delay or 0
 
-    task.delay(Delay, function()
+    local HasStarted = false
+
+    ActivePlays.Run(this, function()
+        task.wait(Delay)
+        HasStarted = true
         Module.Callback(parent)
+        task.wait(Lifetime)
+        CleanUpEffectModule(Module, parent)
+        Duplicate:Destroy()
+    end, function()
+        if HasStarted then
+            CleanUpEffectModule(Module, parent)
+        end
 
-        task.delay(Lifetime, function()
-            local Success, Error = pcall(function()
-                Module.Cleanup(parent)
-            end)
-
-            if not Success then
-                warn(`{Error} {debug.traceback()}`)
-            end
-
-            Duplicate:Destroy()
-        end)
+        Duplicate:Destroy()
     end)
 
     return Lifetime + Delay
+end
+
+-- Plays can overlap, and only the latest one turns the emitter off
+local function StopEmitting(emitter : ParticleEmitter, play : {})
+    if LatestEmitterPlays[emitter] == play then
+        LatestEmitterPlays[emitter] = nil
+        emitter.Enabled = false
+    end
+end
+
+local function PlayParticleEmitter(emitter : ParticleEmitter) : number
+    local Delay = emitter:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0
+    local Duration = emitter:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0
+    local Play = {}
+
+    ActivePlays.Run(emitter, function()
+        task.wait(Delay)
+        emitter:Emit(emitter:GetAttribute(ATTRIBUTE_EMIT_COUNT) or 1)
+
+        if Duration > 0 then
+            LatestEmitterPlays[emitter] = Play
+            emitter.Enabled = true
+            task.wait(Duration)
+            StopEmitting(emitter, Play)
+        end
+    end, function()
+        StopEmitting(emitter, Play)
+    end)
+
+    return Duration + Delay + emitter.Lifetime.Max
+end
+
+local function PlaySound(sound : Sound, widgetParentPayload : {any}) : number
+    local Delay = sound:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0
+    local Duration = sound:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0
+    local TotalDuration = Delay + if Duration > 0 then Duration else sound.TimeLength / sound.PlaybackSpeed
+
+    local NewSound = sound:Clone()
+    NewSound.Parent = sound.Parent or workspace
+
+    local Thread = task.delay(Delay, function()
+        -- Set initial volume based on distance
+        if sound.Parent and (sound.Parent:IsA("BasePart") or sound.Parent:IsA("Attachment")) then
+            NewSound.Volume *= CalculateVolume(sound, sound.Parent)
+        end
+
+        if RunService:IsRunning() then
+            NewSound:Play()
+        else
+            task.defer(NewSound.Play, NewSound)
+        end
+
+        if Duration > 0 then
+            task.wait(Duration)
+            NewSound:Destroy()
+            return
+        end
+
+        -- A sound that can't load never ends
+        task.wait(SOUND_LOAD_TIMEOUT)
+
+        if not NewSound.IsLoaded then
+            NewSound:Destroy()
+        end
+    end)
+
+    NewSound.Ended:Once(function()
+        NewSound:Destroy()
+    end)
+
+    NewSound.Destroying:Once(ActivePlays.Add(sound, function()
+        task.cancel(Thread)
+        NewSound:Destroy()
+    end))
+
+    table.insert(widgetParentPayload, {NewSound, TotalDuration})
+
+    return TotalDuration
+end
+
+local function PlayToggledEffect(effect : Trail | Beam) : number
+    local Delay = effect:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0
+    local Duration = effect:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0
+
+    ActivePlays.StopObject(effect)
+    effect.Enabled = false
+
+    ActivePlays.Run(effect, function()
+        task.wait(Delay)
+        effect.Enabled = true
+        task.wait(Duration)
+        effect.Enabled = false
+    end, function()
+        effect.Enabled = false
+    end)
+
+    return Duration + Delay
 end
 
 -- Actually plays the effect
@@ -560,15 +675,15 @@ local function PlayEffect(this : Instance, bin : Instance, widgetParentPayload :
                 return
             end
 
-            TotalDuration = PlayVisualEffectModule(GetCanonicalPartAnimationModule(this), this.Parent)
+            TotalDuration = PlayVisualEffectModule(this, GetCanonicalPartAnimationModule(this), this.Parent)
         else
-            TotalDuration = PlayVisualEffectModule(this, this.Parent)
+            TotalDuration = PlayVisualEffectModule(this, this, this.Parent)
         end
     elseif this:IsA("BasePart") then
         local MaxDuration = 0
         local AnimationModule = GetCanonicalPartAnimationModule(ResolvePartAnimationModule(this))
-        if AnimationModule then
-            MaxDuration = math.max(MaxDuration, PlayVisualEffectModule(AnimationModule, this) or 0)
+        if AnimationModule and IsAnimatedPart(this) then
+            MaxDuration = math.max(MaxDuration, PlayVisualEffectModule(this, AnimationModule, this) or 0)
         end
 
         MaxDuration = math.max(MaxDuration, PlayHostAnimationIndicator(this) or 0)
@@ -576,76 +691,11 @@ local function PlayEffect(this : Instance, bin : Instance, widgetParentPayload :
             TotalDuration = MaxDuration
         end
     elseif this:IsA("ParticleEmitter") then
-        task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0, function()
-            this:Emit(this:GetAttribute(ATTRIBUTE_EMIT_COUNT) or 1)
-
-            if (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0 then
-                -- An earlier play would otherwise stop this one too soon
-                if EmitterStopTasks[this] then
-                    task.cancel(EmitterStopTasks[this])
-                end
-
-                this.Enabled = true
-
-                EmitterStopTasks[this] = task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DURATION), function()
-                    EmitterStopTasks[this] = nil
-                    this.Enabled = false
-                end)
-            end
-        end)
-
-        TotalDuration = (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) + (this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0) + this.Lifetime.Max
+        TotalDuration = PlayParticleEmitter(this)
     elseif this:IsA("Sound") then
-        local NewSound = this:Clone()
-        NewSound.Parent = if this.Parent then this.Parent else workspace
-
-        task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0, function()
-            -- Set initial volume based on distance
-            if this.Parent and (this.Parent:IsA("BasePart") or this.Parent:IsA("Attachment")) then
-                local Attenuation = CalculateVolume(this, this.Parent)
-                NewSound.Volume *= Attenuation
-            end
-            
-            if RunService:IsRunning() then
-                NewSound:Play()
-            else
-                task.defer(function()
-                    NewSound:Play()
-                end)
-            end
-
-            if (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0 then
-                task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DURATION), function()
-                    NewSound:Stop()
-                end)
-            end
-
-            NewSound.Ended:Connect(function()
-                NewSound:Destroy()
-            end)
-        end)
-
-        if (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0 then
-            TotalDuration = this:GetAttribute(ATTRIBUTE_EMIT_DURATION) + (this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0)
-        else
-            TotalDuration = (this.TimeLength / this.PlaybackSpeed) + (this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0)
-        end
-
-        if widgetParentPayload then
-            table.insert(widgetParentPayload, {NewSound, TotalDuration})
-        end
+        TotalDuration = PlaySound(this, widgetParentPayload)
     elseif this:IsA("Trail") or (this:IsA("Beam") and (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0) then -- A beam without a duration keeps its current state
-        this.Enabled = false
-
-        table.insert(ActiveTasks[bin], task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0, function()
-            this.Enabled = true
-
-            table.insert(ActiveTasks[bin], task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0, function()
-                this.Enabled = false
-            end))
-        end))
-
-        TotalDuration = (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) + (this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0)
+        TotalDuration = PlayToggledEffect(this)
     elseif this:IsA("StringValue") and this.Name == ANIMATION_INDICATOR_NAME then
         TotalDuration = PlayHostAnimationIndicator(this.Parent)
     end
@@ -654,14 +704,6 @@ local function PlayEffect(this : Instance, bin : Instance, widgetParentPayload :
 end
 
 return function(bin : Instance, ignoreAllDescendants : boolean?) : number
-    if ActiveTasks[bin] then
-        for _, thisTask in ActiveTasks[bin] do
-            task.cancel(thisTask)
-        end
-    end
-
-    ActiveTasks[bin] = {}
-
     local widgetParentPayload = {}
     local Descendants = bin:GetDescendants()
     local MaxTime = PlayEffect(bin, bin, widgetParentPayload)
@@ -679,10 +721,6 @@ return function(bin : Instance, ignoreAllDescendants : boolean?) : number
             MaxTime = math.max(MaxTime, Duration)
         end
     end
-
-    table.insert(ActiveTasks[bin], task.delay(MaxTime, function()
-        ActiveTasks[bin] = nil
-    end))
 
     return MaxTime, widgetParentPayload
 end

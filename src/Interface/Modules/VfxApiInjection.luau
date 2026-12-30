@@ -8,24 +8,18 @@ local PACKAGES_FOLDER_NAME = "Packages"
 local PESDE_FOLDER_NAME = ".pesde"
 local SHARED_PACKAGE_NAMES = {"Seam", "Oklab"}
 
-local CLIENT_SCRIPT_SOURCE = [[
+local SCRIPT_SOURCE = [[
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SharedFolder = ReplicatedStorage:WaitForChild("EffectDesignerSuite")
-local PlayEffect = require(SharedFolder:WaitForChild("PlayEffect"))
+local PlayEffectModule = SharedFolder:WaitForChild("PlayEffect")
+local PlayEffect = require(PlayEffectModule)
 
 shared.PlayEffect = function(target)
     return PlayEffect(target)
 end
-]]
 
-local SERVER_SCRIPT_SOURCE = [[
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local SharedFolder = ReplicatedStorage:WaitForChild("EffectDesignerSuite")
-local PlayEffect = require(SharedFolder:WaitForChild("PlayEffect"))
-
-shared.PlayEffect = function(target)
-    return PlayEffect(target)
-end
+shared.StopEffect = require(PlayEffectModule:WaitForChild("StopEffect"))
+shared.PlayPooledEffect = require(PlayEffectModule:WaitForChild("PlayPooledEffect"))
 ]]
 
 -- Imports
@@ -112,7 +106,7 @@ function VfxApiInjection.Enable(binFolder : Instance)
     if not SharedClientScript then
         SharedClientScript = Instance.new("LocalScript")
         SharedClientScript.Name = CLIENT_SCRIPT_NAME
-        SharedClientScript.Source = CLIENT_SCRIPT_SOURCE
+        SharedClientScript.Source = SCRIPT_SOURCE
         SharedClientScript.Parent = StarterPlayer.StarterPlayerScripts
     end
 
@@ -120,7 +114,7 @@ function VfxApiInjection.Enable(binFolder : Instance)
     if not SharedServerScript then
         SharedServerScript = Instance.new("Script")
         SharedServerScript.Name = SERVER_SCRIPT_NAME
-        SharedServerScript.Source = SERVER_SCRIPT_SOURCE
+        SharedServerScript.Source = SCRIPT_SOURCE
         SharedServerScript.Parent = ServerScriptService
     end
 
