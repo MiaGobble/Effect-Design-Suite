@@ -32,6 +32,7 @@ local Modules = Interface.Modules
 local States = require(Bin.Objects.States)
 local Seam = require(Bin.Packages.Seam)
 local EmitUtils = require(Interface.EmitUtils)
+local AnimationPanel = require(Modules.AnimationPanel)
 local VersionCheck = require(Modules.VersionCheck)
 local PropertyInspector = require(Modules.PropertyInspector)
 local ChangeHistory = require(Modules.ChangeHistory)
@@ -100,7 +101,7 @@ local function CreateEmitSection(scope : any, selection : any) : Frame
     local AttributeRows = {}
 
     for index, config in EMIT_ATTRIBUTES do
-        table.insert(AttributeRows, CreateNumberRow(scope, index, config.Title, selection.HasEditableSelection, {
+        table.insert(AttributeRows, CreateNumberRow(scope, index, config.Title, selection.HasEmitAttributeSelection, {
             Value = BindEmitAttribute(scope, config),
             Step = config.Step,
         }))
@@ -203,9 +204,10 @@ function Core.Create(scope : any, session : any, selection : any, tools : {[stri
 
             CreateToolButtons(scope, tools),
             CreateEmitSection(scope, selection),
+            AnimationPanel.Create(scope, 5),
 
             PropertyInspector.Create(scope, {
-                LayoutOrder = 5,
+                LayoutOrder = 6,
                 Session = session,
                 Visible = selection.HasConfigurableSelection,
             }),

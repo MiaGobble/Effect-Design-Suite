@@ -147,10 +147,8 @@ local function CreateMathPage(scope : any, selection : any) : {any}
 end
 
 local function CreatePathsPage(scope : any) : {any}
-    local IsPreviewingPaths = scope:Value(false)
-
-    scope:OnChanged(IsPreviewingPaths, function()
-        EmitUtils:SetPathPreviewEnabled(IsPreviewingPaths:Get())
+    scope:OnChanged(States.IsPreviewingPaths, function()
+        EmitUtils:SetPathPreviewEnabled(States.IsPreviewingPaths:Get())
     end)
 
     -- Clears a preview that was saved with the place
@@ -164,7 +162,7 @@ local function CreatePathsPage(scope : any) : {any}
         scope:SettingRow({
             Title = "Preview paths",
             Description = "Shows the path of the selected animations in the viewport.",
-            Value = IsPreviewingPaths,
+            Value = States.IsPreviewingPaths,
         }),
     }
 end

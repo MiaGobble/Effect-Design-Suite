@@ -4,6 +4,7 @@ local EmitUtils = {}
 EmitUtils.MIN_REPEAT_DELAY = 0.1
 
 local PATH_PREVIEW_FOLDER_NAME = "EffectDesignerSuitePathPreview"
+local PATH_PREVIEW_STEPS = 50
 
 -- Services
 local RunService = game:GetService("RunService")
@@ -16,6 +17,7 @@ local States = require(Objects:FindFirstChild("States"))
 local Packages = Bin:FindFirstChild("Packages")
 local Seam = require(Packages:FindFirstChild("Seam"))
 local Modules = script.Parent:FindFirstChild("Modules")
+local AnimationIndicators = require(Modules:FindFirstChild("AnimationIndicators"))
 local EffectTiming = require(Modules:FindFirstChild("EffectTiming"))
 local WorldSpaceAcceleration = require(Modules:FindFirstChild("WorldSpaceAcceleration"))
 
@@ -538,69 +540,39 @@ local function EvaluateBezier(controlPoints : {Vector3}, t : number)
     return Working[1]
 end
 
-local function BuildIndicatorPathPreview(animationIndicator : StringValue, parent : Instance)
-    if not animationIndicator.Parent then
+local function BuildIndicatorPathPreview(indicator : StringValue, parent : Instance)
+    local Points = {}
+
+    for _, point in AnimationIndicators.GetPath(indicator) do
+        table.insert(Points, point.Position)
+    end
+
+    if #Points == 0 then
         return
     end
 
-    local Host = animationIndicator.Parent
-    local Origin = Host:FindFirstChild("Origin")
-    local Target = Host:FindFirstChild("Target")
+    DrawPointMarker(Points[1], parent, "OriginMarker", Color3.fromRGB(95, 210, 255))
+    DrawPointMarker(Points[#Points], parent, "TargetMarker", Color3.fromRGB(120, 255, 130))
 
-    if not Origin or not Target or not Origin:IsA("Attachment") or not Target:IsA("Attachment") then
+    if #Points == 2 then
+        DrawPathSegment(Points[1], Points[2], parent)
         return
     end
 
-    if animationIndicator.Value == "Tween" then
-        DrawPathSegment(Origin.WorldPosition, Target.WorldPosition, parent)
-        return
+    for index = 2, #Points do
+        DrawControlSegment(Points[index - 1], Points[index], parent)
+
+        if index < #Points then
+            DrawPointMarker(Points[index], parent, "MidpointMarker", Color3.fromRGB(255, 205, 90))
+        end
     end
 
-    if animationIndicator.Value == "Bezier" then
-        local Points = {Origin.WorldPosition}
-        local Midpoints = {}
+    local Last = Points[1]
 
-        for _, child in Host:GetChildren() do
-            if child:IsA("Attachment") and child.Name:match("^Midpoint%d+$") then
-                table.insert(Midpoints, child)
-            end
-        end
-
-        table.sort(Midpoints, function(left, right)
-            local LeftIndex = tonumber(left.Name:match("^Midpoint(%d+)$")) or 0
-            local RightIndex = tonumber(right.Name:match("^Midpoint(%d+)$")) or 0
-            return LeftIndex < RightIndex
-        end)
-
-        for _, midpoint in Midpoints do
-            table.insert(Points, midpoint.WorldPosition)
-        end
-
-        table.insert(Points, Target.WorldPosition)
-
-        for index = 1, #Points do
-            if index == 1 then
-                DrawPointMarker(Points[index], parent, "OriginMarker", Color3.fromRGB(95, 210, 255))
-            elseif index == #Points then
-                DrawPointMarker(Points[index], parent, "TargetMarker", Color3.fromRGB(120, 255, 130))
-            else
-                DrawPointMarker(Points[index], parent, "MidpointMarker", Color3.fromRGB(255, 205, 90))
-            end
-
-            if index < #Points then
-                DrawControlSegment(Points[index], Points[index + 1], parent)
-            end
-        end
-
-        local Last = Points[1]
-        local Steps = 50
-
-        for step = 1, Steps do
-            local T = step / Steps
-            local Current = EvaluateBezier(Points, T)
-            DrawPathSegment(Last, Current, parent)
-            Last = Current
-        end
+    for step = 1, PATH_PREVIEW_STEPS do
+        local Current = EvaluateBezier(Points, step / PATH_PREVIEW_STEPS)
+        DrawPathSegment(Last, Current, parent)
+        Last = Current
     end
 end
 
@@ -619,28 +591,12 @@ local function GetIndicatorPathSignature(indicator : StringValue)
     local Values = {
         "Indicator",
         tostring(GetPathPreviewInstanceId(indicator)),
-        indicator.Value,
     }
-    local Host = indicator.Parent
-    if not Host then
-        return table.concat(Values, "|")
+
+    for _, point in AnimationIndicators.GetPath(indicator) do
+        table.insert(Values, tostring(point.Position))
     end
 
-    local Attachments = {}
-    for _, child in Host:GetChildren() do
-        if child:IsA("Attachment")
-            and (child.Name == "Origin" or child.Name == "Target" or child.Name:match("^Midpoint%d+$")) then
-            table.insert(Attachments, child)
-        end
-    end
-    table.sort(Attachments, function(left, right)
-        return left.Name < right.Name
-    end)
-
-    for _, attachment in Attachments do
-        table.insert(Values, attachment.Name)
-        table.insert(Values, tostring(attachment.WorldPosition))
-    end
     return table.concat(Values, "|")
 end
 
@@ -704,24 +660,15 @@ local function RefreshPathPreview()
                 Kind = "ParticleEmitter",
                 Signature = GetParticlePathSignature(candidate),
             })
-        elseif candidate:IsA("StringValue") and candidate.Name == "AnimationIndicator" and not Seen[candidate] then
-            Seen[candidate] = true
-            table.insert(Entries, {
-                Instance = candidate,
-                Kind = "Indicator",
-                Signature = GetIndicatorPathSignature(candidate),
-            })
-        else
-            local Indicator = candidate:FindFirstChild("AnimationIndicator")
-            if Indicator and Indicator:IsA("StringValue") and not Seen[Indicator] then
-                Seen[Indicator] = true
-                table.insert(Entries, {
-                    Instance = Indicator,
-                    Kind = "Indicator",
-                    Signature = GetIndicatorPathSignature(Indicator),
-                })
-            end
         end
+    end
+
+    for _, indicator in AnimationIndicators.FindAll(Candidates) do
+        table.insert(Entries, {
+            Instance = indicator,
+            Kind = "Indicator",
+            Signature = GetIndicatorPathSignature(indicator),
+        })
     end
 
     table.sort(Entries, function(left, right)
@@ -831,73 +778,6 @@ function EmitUtils:DisableRepeatEmit()
 
     RepeatEmitConnection:Disconnect()
     RepeatEmitConnection = nil
-end
-
-function EmitUtils:CreateNewAnimationIndicator(parent : Instance, thisType : string)
-    if parent:FindFirstChild("AnimationIndicator") then
-        return parent:FindFirstChild("AnimationIndicator")
-    end
-
-    local AnimationIndicator = Instance.new("StringValue")
-    AnimationIndicator.Name = "AnimationIndicator"
-    AnimationIndicator.Value = thisType
-    AnimationIndicator.Parent = parent
-
-    local DelayTime = Instance.new("NumberValue")
-    DelayTime.Name = "DelayTime"
-    DelayTime.Value = 0
-    DelayTime.Parent = AnimationIndicator
-
-    local Duration = Instance.new("NumberValue")
-    Duration.Name = "Duration"
-    Duration.Value = 1
-    Duration.Parent = AnimationIndicator
-
-    local Reverses = Instance.new("BoolValue")
-    Reverses.Name = "Reverses"
-    Reverses.Value = false
-    Reverses.Parent = AnimationIndicator
-
-    local RepeatCount = Instance.new("NumberValue")
-    RepeatCount.Name = "RepeatCount"
-    RepeatCount.Value = 0
-    RepeatCount.Parent = AnimationIndicator
-    
-    local TweenDirection = Instance.new("StringValue")
-    TweenDirection.Name = "TweenDirection"
-    TweenDirection.Value = "Out"
-    TweenDirection.Parent = AnimationIndicator
-
-    local TweenStyle = Instance.new("StringValue")
-    TweenStyle.Name = "TweenStyle"
-    TweenStyle.Value = "Linear"
-    TweenStyle.Parent = AnimationIndicator
-
-    if not parent:IsA("BasePart") and not parent:FindFirstChild("Mover") then
-        local Mover = Instance.new("Attachment")
-        Mover.Name = "Mover"
-        Mover.Parent = parent
-    end
-
-    if not parent:FindFirstChild("Origin") then
-        local Origin = Instance.new("Attachment")
-        Origin.Name = "Origin"
-        Origin.Parent = parent
-    end
-
-    if not parent:FindFirstChild("Target") then
-        local Target = Instance.new("Attachment")
-        Target.Name = "Target"
-        Target.Parent = parent
-    end
-    
-    if not parent:FindFirstChild("Midpoint1") and thisType == "Bezier" then
-        local Midpoint1 = Instance.new("Attachment")
-        Midpoint1.Name = "Midpoint1"
-        Midpoint1.Parent = parent
-    end
-
-    return AnimationIndicator
 end
 
 function EmitUtils:SetPathPreviewEnabled(enabled : boolean)

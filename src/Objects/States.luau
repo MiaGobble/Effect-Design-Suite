@@ -16,5 +16,6 @@ States.RepeatEmitDelay = Scope:Value(1)
 States.EmitStartTime = Scope:Value(-math.huge)
 States.EmitEndTime = Scope:Value(-math.huge)
 States.IsPickingInstance = Scope:Value(false)
+States.IsPreviewingPaths = Scope:Value(false)
 
 return States

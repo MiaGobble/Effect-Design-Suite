@@ -8,10 +8,9 @@ export type Timing = {
 }
 
 -- Constants
-const INDICATOR_NAME = "AnimationIndicator"
 const EFFECT_MODULE_PATTERN = "Identifier%s*=%s*[\"']VISUAL_EFFECT"
 const DEFAULT_PART_ANIMATION_DURATION = 1
-const MINIMUM_ANIMATION_DURATION = 0.05
+EffectTiming.MINIMUM_ANIMATION_DURATION = 0.05
 
 const TIMED_CLASSES = {
     ParticleEmitter = true,
@@ -31,11 +30,8 @@ const INDICATOR_VALUE_NAMES = {
 }
 
 -- Imports
+local AnimationIndicators = require(script.Parent.AnimationIndicators)
 local PartAnimation = require(script.Parent.PartAnimation)
-
-local function IsIndicator(instance : Instance) : boolean
-    return instance:IsA("StringValue") and instance.Name == INDICATOR_NAME
-end
 
 local function IsAnimatedPart(instance : Instance) : boolean
     return instance:IsA("BasePart") and instance:FindFirstChild(PartAnimation.REFERENCE_NAME) ~= nil
@@ -49,16 +45,10 @@ local function ReadAttribute(instance : Instance, name : string) : number
     return tonumber(instance:GetAttribute(name)) or 0
 end
 
-local function ReadIndicatorValue(indicator : Instance, name : string) : any
-    local Object = indicator:FindFirstChild(name) :: any
-
-    return if Object then Object.Value else nil
-end
-
 -- Time an animation keeps going after its first pass, because it reverses or repeats
 local function GetIndicatorTail(indicator : Instance, duration : number) : number
-    local PassCount = math.max(ReadIndicatorValue(indicator, "RepeatCount") or 0, 0) + 1
-    local PassDuration = if ReadIndicatorValue(indicator, "Reverses") then duration * 2 else duration
+    local PassCount = math.max(AnimationIndicators.Read(indicator, "RepeatCount"), 0) + 1
+    local PassDuration = if AnimationIndicators.Read(indicator, "Reverses") then duration * 2 else duration
 
     return PassDuration * PassCount - duration
 end
@@ -81,7 +71,7 @@ local function GetTail(instance : any, duration : number) : number
 end
 
 function EffectTiming.IsTimed(instance : Instance) : boolean
-    return TIMED_CLASSES[instance.ClassName] or IsIndicator(instance) or IsAnimatedPart(instance) or IsEffectModule(instance)
+    return TIMED_CLASSES[instance.ClassName] or AnimationIndicators.IsIndicator(instance) or IsAnimatedPart(instance) or IsEffectModule(instance)
 end
 
 -- Effect modules set their own lifetime in code
@@ -91,15 +81,15 @@ end
 
 -- Animations need a duration, but emitting for no time is a single burst
 function EffectTiming.GetMinimumDuration(instance : Instance) : number
-    return if IsIndicator(instance) or IsAnimatedPart(instance) then MINIMUM_ANIMATION_DURATION else 0
+    return if AnimationIndicators.IsIndicator(instance) or IsAnimatedPart(instance) then EffectTiming.MINIMUM_ANIMATION_DURATION else 0
 end
 
 function EffectTiming.Read(instance : Instance) : Timing
-    if IsIndicator(instance) then
-        local Duration = ReadIndicatorValue(instance, INDICATOR_VALUE_NAMES.Duration) or 0
+    if AnimationIndicators.IsIndicator(instance) then
+        local Duration = AnimationIndicators.Read(instance, INDICATOR_VALUE_NAMES.Duration)
 
         return {
-            Delay = ReadIndicatorValue(instance, INDICATOR_VALUE_NAMES.Delay) or 0,
+            Delay = AnimationIndicators.Read(instance, INDICATOR_VALUE_NAMES.Delay),
             Duration = Duration,
             Tail = GetIndicatorTail(instance, Duration),
         }
@@ -125,15 +115,10 @@ function EffectTiming.GetEndTime(instance : Instance) : number
 end
 
 function EffectTiming.Write(instance : Instance, name : string, value : number)
-    if not IsIndicator(instance) then
+    if AnimationIndicators.IsIndicator(instance) then
+        AnimationIndicators.Write(instance, INDICATOR_VALUE_NAMES[name], value)
+    else
         instance:SetAttribute(ATTRIBUTE_NAMES[name], value)
-        return
-    end
-
-    local Object = instance:FindFirstChild(INDICATOR_VALUE_NAMES[name]) :: any
-
-    if Object then
-        Object.Value = value
     end
 end
 
@@ -141,7 +126,7 @@ function EffectTiming.Observe(scope : any, instance : Instance, callback : () ->
     scope:AddObject(instance.AttributeChanged:Connect(callback))
     scope:AddObject(instance.Changed:Connect(callback))
 
-    if not IsIndicator(instance) then
+    if not AnimationIndicators.IsIndicator(instance) then
         return
     end
 

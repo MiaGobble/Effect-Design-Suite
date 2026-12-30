@@ -6,6 +6,7 @@ local Bin = Interface.Parent
 local Objects = Bin:FindFirstChild("Objects")
 local States = require(Objects:FindFirstChild("States"))
 local PropertyMaps = require(script.Parent:FindFirstChild("PropertyMaps"))
+local AnimationIndicators = require(script.Parent:FindFirstChild("AnimationIndicators"))
 
 local PARTICLE_CLASSES = {
     ParticleEmitter = true,
@@ -156,7 +157,20 @@ function SelectionQueries.Create(scope)
     end)
 
     local HasConfigurableSelection = scope:Computed(function(use)
-        return PropertyMaps.IsConfigurableInstance(use(States.RawSelection)[1])
+        local Inspected = use(States.RawSelection)[1]
+
+        -- The animation panel edits indicators
+        return PropertyMaps.IsConfigurableInstance(Inspected) and not AnimationIndicators.IsIndicator(Inspected)
+    end)
+
+    local HasEmitAttributeSelection = scope:Computed(function(use)
+        for _, instance in use(States.CurrentlySelected) do
+            if not AnimationIndicators.IsIndicator(instance) then
+                return true
+            end
+        end
+
+        return false
     end)
 
     local HasRawSelection = scope:Computed(function(use)
@@ -175,6 +189,7 @@ function SelectionQueries.Create(scope)
     return {
         HasEditableSelection = HasEditableSelection,
         HasConfigurableSelection = HasConfigurableSelection,
+        HasEmitAttributeSelection = HasEmitAttributeSelection,
         HasRawSelection = HasRawSelection,
         HasColorSequenceSelection = HasColorSequenceSelection,
         HasParticleEmitterSelection = IsPositive(scope, ParticleEmitterCount),

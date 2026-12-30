@@ -9,14 +9,14 @@ local Bin = Interface.Parent
 local Modules = Interface.Modules
 local States = require(Bin.Objects.States)
 local Seam = require(Bin.Packages.Seam)
-local EmitUtils = require(Interface.EmitUtils)
+local AnimationIndicators = require(Modules.AnimationIndicators)
 local VfxApiInjection = require(Modules.VfxApiInjection)
 local WorldSpaceAcceleration = require(Modules.WorldSpaceAcceleration)
 local ChangeHistory = require(Modules.ChangeHistory)
 
 local function CreateIndicator(kind : string)
     ChangeHistory.Record(`Create {kind} Animation`, function()
-        SelectionService:Set({EmitUtils:CreateNewAnimationIndicator(States.RawSelection:Get()[1], kind)})
+        SelectionService:Set({AnimationIndicators.Create(States.RawSelection:Get()[1], kind)})
     end)
 end
 
