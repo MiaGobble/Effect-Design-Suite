@@ -627,7 +627,7 @@ local function PlayEffect(this : Instance, bin : Instance, widgetParentPayload :
         if widgetParentPayload then
             table.insert(widgetParentPayload, {NewSound, TotalDuration})
         end
-    elseif this:IsA("Trail") then
+    elseif this:IsA("Trail") or (this:IsA("Beam") and (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0) then -- A beam without a duration keeps its current state
         this.Enabled = false
 
         table.insert(ActiveTasks[bin], task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DELAY) or 0, function()
