@@ -33,6 +33,7 @@ local States = require(Bin.Objects.States)
 local Seam = require(Bin.Packages.Seam)
 local EmitUtils = require(Interface.EmitUtils)
 local AnimationPanel = require(Modules.AnimationPanel)
+local PerformancePanel = require(Modules.PerformancePanel)
 local VersionCheck = require(Modules.VersionCheck)
 local PropertyInspector = require(Modules.PropertyInspector)
 local ChangeHistory = require(Modules.ChangeHistory)
@@ -204,10 +205,11 @@ function Core.Create(scope : any, session : any, selection : any, tools : {[stri
 
             CreateToolButtons(scope, tools),
             CreateEmitSection(scope, selection),
-            AnimationPanel.Create(scope, 5),
+            PerformancePanel.Create(scope, 5, selection, WARNING_COLOR),
+            AnimationPanel.Create(scope, 6),
 
             PropertyInspector.Create(scope, {
-                LayoutOrder = 6,
+                LayoutOrder = 7,
                 Session = session,
                 Visible = selection.HasConfigurableSelection,
             }),
