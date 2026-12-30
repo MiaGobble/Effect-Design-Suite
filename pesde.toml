@@ -1,0 +1,20 @@
+name = "miagobble/effect_design_suite"
+version = "0.1.0"
+description = "Roblox Studio plugin for designing visual effects"
+authors = ["Mia Gobble"]
+repository = "https://github.com/MiaGobble/Effect-Design-Suite"
+private = true
+
+[target]
+environment = "roblox"
+
+[indices]
+default = "https://github.com/pesde-pkg/index"
+
+[engines]
+pesde = "^0.7.0"
+
+[dependencies]
+Jian = { name = "miagobble/jian", version = "^1.0.0" }
+Oklab = { name = "miagobble/oklab", version = "^1.1.0" }
+Seam = { name = "miagobble/seam", version = "^2.1.0" }

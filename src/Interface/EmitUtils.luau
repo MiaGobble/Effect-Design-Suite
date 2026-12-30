@@ -1,6 +1,8 @@
 local EmitUtils = {}
 
 -- Constants
+EmitUtils.MIN_REPEAT_DELAY = 0.1
+
 local PATH_PREVIEW_FOLDER_NAME = "EffectDesignerSuitePathPreview"
 
 -- Services
@@ -13,7 +15,9 @@ local PlayEffect = require(Bin.PlaybackModules:FindFirstChild("PlayEffect"))
 local States = require(Objects:FindFirstChild("States"))
 local Packages = Bin:FindFirstChild("Packages")
 local Seam = require(Packages:FindFirstChild("Seam"))
-local WorldSpaceAcceleration = require(script.Parent:FindFirstChild("Modules"):FindFirstChild("WorldSpaceAcceleration"))
+local Modules = script.Parent:FindFirstChild("Modules")
+local EffectTiming = require(Modules:FindFirstChild("EffectTiming"))
+local WorldSpaceAcceleration = require(Modules:FindFirstChild("WorldSpaceAcceleration"))
 
 -- Variables
 local RepeatEmitConnection = nil
@@ -88,55 +92,6 @@ local function ClearPathPreview()
     end
 end
 
-local function DrawPathSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
-    local Delta = toPosition - fromPosition
-    local Length = Delta.Magnitude
-
-    if Length <= 0.001 then
-        return
-    end
-
-    local StartPart = Instance.new("Part")
-    StartPart.Name = "PathStart"
-    StartPart.Anchored = true
-    StartPart.CanCollide = false
-    StartPart.CanTouch = false
-    StartPart.CanQuery = false
-    StartPart.Transparency = 1
-    StartPart.Size = Vector3.new(0.1, 0.1, 0.1)
-    StartPart.CFrame = CFrame.new(fromPosition)
-    StartPart.Parent = parent
-
-    local EndPart = Instance.new("Part")
-    EndPart.Name = "PathEnd"
-    EndPart.Anchored = true
-    EndPart.CanCollide = false
-    EndPart.CanTouch = false
-    EndPart.CanQuery = false
-    EndPart.Transparency = 1
-    EndPart.Size = Vector3.new(0.1, 0.1, 0.1)
-    EndPart.CFrame = CFrame.new(toPosition)
-    EndPart.Parent = parent
-
-    local StartAttachment = Instance.new("Attachment")
-    StartAttachment.Parent = StartPart
-
-    local EndAttachment = Instance.new("Attachment")
-    EndAttachment.Parent = EndPart
-
-    local Beam = Instance.new("Beam")
-    Beam.Name = "PathSegment"
-    Beam.Attachment0 = StartAttachment
-    Beam.Attachment1 = EndAttachment
-    Beam.Width0 = 0.045
-    Beam.Width1 = 0.045
-    Beam.Color = ColorSequence.new(Color3.fromRGB(70, 180, 255))
-    Beam.Brightness = 2
-    Beam.LightEmission = 1
-    Beam.FaceCamera = true
-    Beam.Parent = parent
-end
-
 local function DrawPointMarker(position : Vector3, parent : Instance, name : string, color : Color3, size : number?)
     local MarkerSize = size or 0.22
     local Marker = Instance.new("Part")
@@ -151,25 +106,6 @@ local function DrawPointMarker(position : Vector3, parent : Instance, name : str
     Marker.Size = Vector3.new(MarkerSize, MarkerSize, MarkerSize)
     Marker.CFrame = CFrame.new(position)
     Marker.Parent = parent
-end
-
-local function DrawControlSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
-    local Delta = toPosition - fromPosition
-    if Delta.Magnitude <= 0.001 then
-        return
-    end
-
-    local Part = Instance.new("Part")
-    Part.Name = "ControlSegment"
-    Part.Anchored = true
-    Part.CanCollide = false
-    Part.CanTouch = false
-    Part.CanQuery = false
-    Part.Material = Enum.Material.Neon
-    Part.Color = Color3.fromRGB(255, 190, 75)
-    Part.Size = Vector3.new(0.05, 0.05, Delta.Magnitude)
-    Part.CFrame = CFrame.lookAt(fromPosition, toPosition) * CFrame.new(0, 0, -Delta.Magnitude * 0.5)
-    Part.Parent = parent
 end
 
 local function DrawParticlePathSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
@@ -518,88 +454,6 @@ local function BuildParticleEmitterPathPreview(emitter : ParticleEmitter, parent
     end
 end
 
-local function EvaluateBezier(controlPoints : {Vector3}, t : number)
-    local Working = table.clone(controlPoints)
-
-    while #Working > 1 do
-        local NextWorking = {}
-
-        for index = 1, #Working - 1 do
-            table.insert(NextWorking, Working[index]:Lerp(Working[index + 1], t))
-        end
-
-        Working = NextWorking
-    end
-
-    return Working[1]
-end
-
-local function BuildIndicatorPathPreview(animationIndicator : StringValue, parent : Instance)
-    if not animationIndicator.Parent then
-        return
-    end
-
-    local Host = animationIndicator.Parent
-    local Origin = Host:FindFirstChild("Origin")
-    local Target = Host:FindFirstChild("Target")
-
-    if not Origin or not Target or not Origin:IsA("Attachment") or not Target:IsA("Attachment") then
-        return
-    end
-
-    if animationIndicator.Value == "Tween" then
-        DrawPathSegment(Origin.WorldPosition, Target.WorldPosition, parent)
-        return
-    end
-
-    if animationIndicator.Value == "Bezier" then
-        local Points = {Origin.WorldPosition}
-        local Midpoints = {}
-
-        for _, child in Host:GetChildren() do
-            if child:IsA("Attachment") and child.Name:match("^Midpoint%d+$") then
-                table.insert(Midpoints, child)
-            end
-        end
-
-        table.sort(Midpoints, function(left, right)
-            local LeftIndex = tonumber(left.Name:match("^Midpoint(%d+)$")) or 0
-            local RightIndex = tonumber(right.Name:match("^Midpoint(%d+)$")) or 0
-            return LeftIndex < RightIndex
-        end)
-
-        for _, midpoint in Midpoints do
-            table.insert(Points, midpoint.WorldPosition)
-        end
-
-        table.insert(Points, Target.WorldPosition)
-
-        for index = 1, #Points do
-            if index == 1 then
-                DrawPointMarker(Points[index], parent, "OriginMarker", Color3.fromRGB(95, 210, 255))
-            elseif index == #Points then
-                DrawPointMarker(Points[index], parent, "TargetMarker", Color3.fromRGB(120, 255, 130))
-            else
-                DrawPointMarker(Points[index], parent, "MidpointMarker", Color3.fromRGB(255, 205, 90))
-            end
-
-            if index < #Points then
-                DrawControlSegment(Points[index], Points[index + 1], parent)
-            end
-        end
-
-        local Last = Points[1]
-        local Steps = 50
-
-        for step = 1, Steps do
-            local T = step / Steps
-            local Current = EvaluateBezier(Points, T)
-            DrawPathSegment(Last, Current, parent)
-            Last = Current
-        end
-    end
-end
-
 local function GetPathPreviewInstanceId(instance : Instance)
     local ExistingId = PathPreviewInstanceIds[instance]
     if ExistingId then
@@ -609,35 +463,6 @@ local function GetPathPreviewInstanceId(instance : Instance)
     NextPathPreviewInstanceId += 1
     PathPreviewInstanceIds[instance] = NextPathPreviewInstanceId
     return NextPathPreviewInstanceId
-end
-
-local function GetIndicatorPathSignature(indicator : StringValue)
-    local Values = {
-        "Indicator",
-        tostring(GetPathPreviewInstanceId(indicator)),
-        indicator.Value,
-    }
-    local Host = indicator.Parent
-    if not Host then
-        return table.concat(Values, "|")
-    end
-
-    local Attachments = {}
-    for _, child in Host:GetChildren() do
-        if child:IsA("Attachment")
-            and (child.Name == "Origin" or child.Name == "Target" or child.Name:match("^Midpoint%d+$")) then
-            table.insert(Attachments, child)
-        end
-    end
-    table.sort(Attachments, function(left, right)
-        return left.Name < right.Name
-    end)
-
-    for _, attachment in Attachments do
-        table.insert(Values, attachment.Name)
-        table.insert(Values, tostring(attachment.WorldPosition))
-    end
-    return table.concat(Values, "|")
 end
 
 local function GetParticlePathSignature(emitter : ParticleEmitter)
@@ -681,11 +506,11 @@ local function RefreshPathPreview()
     local Folder = GetPreviewFolder()
     local Candidates = {}
 
-    for _, instance in States.RawSelection.Value do
+    for _, instance in States.RawSelection:Get() do
         table.insert(Candidates, instance)
     end
 
-    for _, instance in States.CurrentlySelected.Value do
+    for _, instance in States.CurrentlySelected:Get() do
         table.insert(Candidates, instance)
     end
 
@@ -697,26 +522,8 @@ local function RefreshPathPreview()
             Seen[candidate] = true
             table.insert(Entries, {
                 Instance = candidate,
-                Kind = "ParticleEmitter",
                 Signature = GetParticlePathSignature(candidate),
             })
-        elseif candidate:IsA("StringValue") and candidate.Name == "AnimationIndicator" and not Seen[candidate] then
-            Seen[candidate] = true
-            table.insert(Entries, {
-                Instance = candidate,
-                Kind = "Indicator",
-                Signature = GetIndicatorPathSignature(candidate),
-            })
-        else
-            local Indicator = candidate:FindFirstChild("AnimationIndicator")
-            if Indicator and Indicator:IsA("StringValue") and not Seen[Indicator] then
-                Seen[Indicator] = true
-                table.insert(Entries, {
-                    Instance = Indicator,
-                    Kind = "Indicator",
-                    Signature = GetIndicatorPathSignature(Indicator),
-                })
-            end
         end
     end
 
@@ -738,11 +545,7 @@ local function RefreshPathPreview()
     LastPathPreviewSignature = CombinedSignature
     ClearPathPreview()
     for _, entry in Entries do
-        if entry.Kind == "ParticleEmitter" then
-            BuildParticleEmitterPathPreview(entry.Instance, Folder)
-        else
-            BuildIndicatorPathPreview(entry.Instance, Folder)
-        end
+        BuildParticleEmitterPathPreview(entry.Instance, Folder)
     end
 end
 
@@ -751,10 +554,15 @@ function EmitUtils:SetWidget(...)
 end
 
 function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
-    local SelectedInstances = forcedInstances or States.CurrentlySelected.Value
+    local SelectedInstances = forcedInstances or States.CurrentlySelected:Get()
     if typeof(SelectedInstances) ~= "table" or #SelectedInstances == 0 then
         return
     end
+
+    local StartTime = os.clock()
+    local LongestDuration = 0
+
+    States.EmitStartTime:Set(StartTime)
 
     for _, instance in SelectedInstances do
         if instance:IsA("ParticleEmitter") then
@@ -764,7 +572,14 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
             WorldSpaceAcceleration.WatchEmitPreview(instance, Duration)
         end
 
-        local _, WidgetParentPayload = PlayEffect(instance, true)
+        local EffectDuration, WidgetParentPayload = PlayEffect(instance, true)
+
+        -- PlayEffect knows how long effect modules last, and EffectTiming knows how long trails take to fade
+        if EffectTiming.IsTimed(instance) then
+            LongestDuration = math.max(LongestDuration, EffectDuration, EffectTiming.GetEndTime(instance))
+        else
+            LongestDuration = math.max(LongestDuration, EffectDuration)
+        end
 
         if WidgetParentPayload then
             for _, payload in WidgetParentPayload do
@@ -779,6 +594,8 @@ function EmitUtils:EmitCurrent(forcedInstances : {Instance}?)
             end
         end
     end
+
+    States.EmitEndTime:Set(StartTime + LongestDuration)
 end
 
 function EmitUtils:EnableRepeatEmit()
@@ -791,18 +608,14 @@ function EmitUtils:EnableRepeatEmit()
 
     RepeatEmitConnection = RunService.Heartbeat:Connect(function()
         local Delta = os.clock() - LastEmit
-        local RepeatEmitDelay = States.RepeatEmitDelay.Value
-
-        if RepeatEmitDelay <= 0 then
-            return
-        end
+        local RepeatEmitDelay = math.max(States.RepeatEmitDelay:Get(), EmitUtils.MIN_REPEAT_DELAY)
 
         if Delta < RepeatEmitDelay then
             return
         end
 
-        if States.CurrentlySelected.Value and #States.CurrentlySelected.Value > 0 then
-            LastSelectedInstances = States.CurrentlySelected.Value
+        if States.CurrentlySelected:Get() and #States.CurrentlySelected:Get() > 0 then
+            LastSelectedInstances = States.CurrentlySelected:Get()
         end
 
         LastEmit = os.clock()
@@ -817,73 +630,6 @@ function EmitUtils:DisableRepeatEmit()
 
     RepeatEmitConnection:Disconnect()
     RepeatEmitConnection = nil
-end
-
-function EmitUtils:CreateNewAnimationIndicator(parent : Instance, thisType : string)
-    if parent:FindFirstChild("AnimationIndicator") then
-        return parent:FindFirstChild("AnimationIndicator")
-    end
-
-    local AnimationIndicator = Instance.new("StringValue")
-    AnimationIndicator.Name = "AnimationIndicator"
-    AnimationIndicator.Value = thisType
-    AnimationIndicator.Parent = parent
-
-    local DelayTime = Instance.new("NumberValue")
-    DelayTime.Name = "DelayTime"
-    DelayTime.Value = 0
-    DelayTime.Parent = AnimationIndicator
-
-    local Duration = Instance.new("NumberValue")
-    Duration.Name = "Duration"
-    Duration.Value = 1
-    Duration.Parent = AnimationIndicator
-
-    local Reverses = Instance.new("BoolValue")
-    Reverses.Name = "Reverses"
-    Reverses.Value = false
-    Reverses.Parent = AnimationIndicator
-
-    local RepeatCount = Instance.new("NumberValue")
-    RepeatCount.Name = "RepeatCount"
-    RepeatCount.Value = 0
-    RepeatCount.Parent = AnimationIndicator
-    
-    local TweenDirection = Instance.new("StringValue")
-    TweenDirection.Name = "TweenDirection"
-    TweenDirection.Value = "Out"
-    TweenDirection.Parent = AnimationIndicator
-
-    local TweenStyle = Instance.new("StringValue")
-    TweenStyle.Name = "TweenStyle"
-    TweenStyle.Value = "Linear"
-    TweenStyle.Parent = AnimationIndicator
-
-    if not parent:IsA("BasePart") and not parent:FindFirstChild("Mover") then
-        local Mover = Instance.new("Attachment")
-        Mover.Name = "Mover"
-        Mover.Parent = parent
-    end
-
-    if not parent:FindFirstChild("Origin") then
-        local Origin = Instance.new("Attachment")
-        Origin.Name = "Origin"
-        Origin.Parent = parent
-    end
-
-    if not parent:FindFirstChild("Target") then
-        local Target = Instance.new("Attachment")
-        Target.Name = "Target"
-        Target.Parent = parent
-    end
-    
-    if not parent:FindFirstChild("Midpoint1") and thisType == "Bezier" then
-        local Midpoint1 = Instance.new("Attachment")
-        Midpoint1.Name = "Midpoint1"
-        Midpoint1.Parent = parent
-    end
-
-    return AnimationIndicator
 end
 
 function EmitUtils:SetPathPreviewEnabled(enabled : boolean)

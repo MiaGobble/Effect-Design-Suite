@@ -1,93 +1,119 @@
 local CurveEditorWidget = {}
 
--- Constants
-local WIDGET_ID = "EffectDesignerSuiteCurveEditor"
-local WIDGET_TITLE = "Effect Designer Suite — Curve Editor"
-local WIDGET_WIDTH = 360
-local WIDGET_HEIGHT = 420
-
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Objects = Bin:FindFirstChild("Objects")
-local Jian = require(Packages:FindFirstChild("Jian"))
-local States = require(Objects:FindFirstChild("States"))
-local Components = Interface:FindFirstChild("Components")
-local Modules = Interface:FindFirstChild("Modules")
-local CurveEditor = require(Components:FindFirstChild("CurveEditor"))
-local UiKit = require(Modules:FindFirstChild("UiKit"))
+local Jian = require(Bin.Packages.Jian)
+local Seam = require(Bin.Packages.Seam)
+local EditorActions = require(Interface.Modules.EditorActions)
+local LibrarySection = require(Interface.Modules.LibrarySection)
 
-function CurveEditorWidget.Create(scope, session)
-    local Widget, Container = UiKit.CreateListWidget(
-        scope,
-        WIDGET_ID,
-        WIDGET_TITLE,
-        false,
-        WIDGET_WIDTH,
-        WIDGET_HEIGHT,
-        Enum.InitialDockState.Float
-    )
+local function CreateRangeRow(scope : any, session : any, layoutOrder : number, title : string, value : any) : Frame
+    return scope:PropertyRow({
+        LayoutOrder = layoutOrder,
+        Title = title,
+        Active = session.CanEditCurve,
 
-    session.CurveEditorWidget = Widget
-
-    scope:New(Jian.Text, {
-        Parent = Container,
-        LayoutOrder = 1,
-        Text = scope:Computed(function(use)
-            local Property = use(session.CurvePropertyText)
-            if Property == "" then
-                return "Select a curve property from Core"
-            end
-
-            return "Editing " .. Property
-        end),
-        Size = UDim2.new(1, 0, 0, 22),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Active = false,
+        [Seam.Children] = {
+            scope:NumberInput({
+                Title = "↔",
+                Value = value,
+                Active = session.CanEditCurve,
+            }),
+        },
     })
+end
 
-    scope:New(CurveEditor, {
-        Parent = Container,
-        LayoutOrder = 2,
-        Size = UDim2.new(1, 0, 0, 180),
-        Points = session.CurvePoints,
-        Active = States.IsEmittable,
+local function CreateLibrarySection(scope : any, session : any, layoutOrder : number) : Frame
+    return LibrarySection.Create(scope, {
+        LayoutOrder = layoutOrder,
+        Kind = "Curve",
+        Title = "Saved Curves",
+        CanSave = session.CanEditCurve,
+        CanUse = session.CanEditCurve,
+
+        GetDefaultName = function()
+            return session.CurveProperty:Get()
+        end,
+
+        Read = function()
+            return {
+                Points = session.CurvePoints:Get(),
+                Min = session.CurveMinRange:Get(),
+                Max = session.CurveMaxRange:Get(),
+            }
+        end,
+
+        Use = function(curve)
+            session.CurvePoints:Set(curve.Points)
+            session.CurveMinRange:Set(curve.Min)
+            session.CurveMaxRange:Set(curve.Max)
+        end,
+
+        CreateButton = function(buttonScope, curve, properties)
+            properties.Value = Jian.CurvePoints.ToNumberSequence(curve.Points, curve.Min, curve.Max)
+
+            return buttonScope:SequencePreview(properties)
+        end,
     })
+end
 
-    local CurveMinRangeRow = UiKit.CreateRow(scope, 3)
-    CurveMinRangeRow.Parent = Container
-    UiKit.CreateLabel(scope, CurveMinRangeRow, "Range Min")
-    UiKit.CreateBoundTextBox(
-        scope,
-        CurveMinRangeRow,
-        session.CurveMinRangeText,
-        States.IsEmittable,
-        "0",
-        UDim2.fromScale(0.35, 0),
-        UDim2.fromScale(0.65, 1)
-    )
+function CurveEditorWidget.Create(scope : any, session : any)
+    session.CurveEditorWidget = scope:ListWidget({
+        WidgetId = "EffectDesignerSuiteCurveEditor",
+        Title = "Effect Designer Suite — Curve Editor",
+        InitialEnabled = false,
+        OverridePreviousState = false,
+        DefaultWidth = 360,
+        DefaultHeight = 480,
+        MinimumWidth = 320,
+        MinimumHeight = 320,
 
-    local CurveMaxRangeRow = UiKit.CreateRow(scope, 4)
-    CurveMaxRangeRow.Parent = Container
-    UiKit.CreateLabel(scope, CurveMaxRangeRow, "Range Max")
-    UiKit.CreateBoundTextBox(
-        scope,
-        CurveMaxRangeRow,
-        session.CurveMaxRangeText,
-        States.IsEmittable,
-        "10",
-        UDim2.fromScale(0.35, 0),
-        UDim2.fromScale(0.65, 1)
-    )
+        [Seam.Children] = {
+            scope:Text({
+                LayoutOrder = 1,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
 
-    local CurveApplyButton = UiKit.CreateActionButton(scope, 5, "Apply Curve", States.IsEmittable, function()
-        session.ApplyCurve()
-    end)
-    CurveApplyButton.Parent = Container
+                Text = scope:Computed(function(use)
+                    local Property = use(session.CurveProperty)
 
-    return Widget
+                    if Property == "" then
+                        return "Select a curve property from Core"
+                    end
+
+                    if not use(session.CanEditCurve) then
+                        return `The selection has no {Property} curve`
+                    end
+
+                    return if use(session.HasCurveChanges) then `Editing {Property} (not applied yet)` else `Editing {Property}`
+                end),
+            }),
+
+            scope:CurveEditor({
+                LayoutOrder = 2,
+                Points = session.CurvePoints,
+                Active = session.CanEditCurve,
+            }),
+
+            CreateRangeRow(scope, session, 3, "Range Min", session.CurveMinRange),
+            CreateRangeRow(scope, session, 4, "Range Max", session.CurveMaxRange),
+
+            EditorActions.Create(scope, {
+                LayoutOrder = 5,
+                ApplyText = "Apply Curve",
+                HasChanges = session.HasCurveChanges,
+                OnApply = session.ApplyCurve,
+                OnRevert = session.ReadCurveState,
+
+                CanApply = scope:Computed(function(use)
+                    return use(session.CanEditCurve) and use(session.CurveMinRange) <= use(session.CurveMaxRange)
+                end),
+            }),
+
+            CreateLibrarySection(scope, session, 6),
+        },
+    })
 end
 
 return CurveEditorWidget

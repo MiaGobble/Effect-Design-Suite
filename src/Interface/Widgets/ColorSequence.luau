@@ -1,71 +1,89 @@
 local ColorSequenceWidget = {}
 
--- Constants
-local WIDGET_ID = "EffectDesignerSuiteColorSequence"
-local WIDGET_TITLE = "Effect Designer Suite — Color Sequence"
-local WIDGET_WIDTH = 360
-local WIDGET_HEIGHT = 280
-
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Jian = require(Packages:FindFirstChild("Jian"))
-local Components = Interface:FindFirstChild("Components")
-local Modules = Interface:FindFirstChild("Modules")
-local ColorSequenceEditor = require(Components:FindFirstChild("ColorSequenceEditor"))
-local UiKit = require(Modules:FindFirstChild("UiKit"))
+local Jian = require(Bin.Packages.Jian)
+local Seam = require(Bin.Packages.Seam)
+local EditorActions = require(Interface.Modules.EditorActions)
+local LibrarySection = require(Interface.Modules.LibrarySection)
 
-function ColorSequenceWidget.Create(scope, session, selection)
-    local Widget, Container = UiKit.CreateListWidget(
-        scope,
-        WIDGET_ID,
-        WIDGET_TITLE,
-        false,
-        WIDGET_WIDTH,
-        WIDGET_HEIGHT,
-        Enum.InitialDockState.Float
-    )
+local function CreateLibrarySection(scope : any, session : any, selection : any, layoutOrder : number) : Frame
+    return LibrarySection.Create(scope, {
+        LayoutOrder = layoutOrder,
+        Kind = "Color",
+        Title = "Saved Color Sequences",
+        CanSave = selection.HasColorSequenceSelection,
+        CanUse = selection.HasColorSequenceSelection,
 
-    session.ColorSequenceWidget = Widget
+        GetDefaultName = function()
+            return "Color"
+        end,
 
-    scope:New(Jian.Text, {
-        Parent = Container,
-        LayoutOrder = 1,
-        Text = "Editing Color",
-        Size = UDim2.new(1, 0, 0, 22),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Active = false,
-    })
+        Read = function()
+            return session.ColorSequencePoints:Get()
+        end,
 
-    scope:New(ColorSequenceEditor, {
-        Parent = Container,
-        LayoutOrder = 2,
-        Size = UDim2.new(1, 0, 0, 76),
-        Points = session.ColorSequencePoints,
-        ActivePointIndex = session.ActiveColorPointIndex,
-        Active = selection.HasColorSequenceSelection,
-        OnEditPoint = function(index)
-            if not index then
-                if session.ColorPickerWidget then
-                    session.ColorPickerWidget.Enabled = false
-                end
-                return
-            end
-            session.SyncPickerFromPoint(index)
-            if session.ColorPickerWidget then
-                session.ColorPickerWidget.Enabled = true
-            end
+        Use = function(points)
+            session.ActiveColorPointIndex:Set(nil)
+            session.EditColorPoint(nil)
+            session.ColorSequencePoints:Set(points)
+        end,
+
+        CreateButton = function(buttonScope, points, properties)
+            properties.Value = Jian.ColorPoints.ToColorSequence(points)
+
+            return buttonScope:SequencePreview(properties)
         end,
     })
+end
 
-    local ColorSequenceApplyButton = UiKit.CreateActionButton(scope, 3, "Apply Color Sequence", selection.HasColorSequenceSelection, function()
-        session.ApplyColorSequence()
-    end)
-    ColorSequenceApplyButton.Parent = Container
+function ColorSequenceWidget.Create(scope : any, session : any, selection : any)
+    session.ColorSequenceWidget = scope:ListWidget({
+        WidgetId = "EffectDesignerSuiteColorSequence",
+        Title = "Effect Designer Suite — Color Sequence",
+        InitialEnabled = false,
+        OverridePreviousState = false,
+        DefaultWidth = 360,
+        DefaultHeight = 330,
+        MinimumWidth = 320,
+        MinimumHeight = 220,
 
-    return Widget
+        [Seam.Children] = {
+            scope:Text({
+                LayoutOrder = 1,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
+
+                Text = scope:Computed(function(use)
+                    if not use(selection.HasColorSequenceSelection) then
+                        return "Select an effect or part to edit its color"
+                    end
+
+                    return if use(session.HasColorChanges) then "Editing Color (not applied yet)" else "Editing Color"
+                end),
+            }),
+
+            scope:ColorSequenceEditor({
+                LayoutOrder = 2,
+                Points = session.ColorSequencePoints,
+                ActivePointIndex = session.ActiveColorPointIndex,
+                OnEditPoint = session.EditColorPoint,
+                Active = selection.HasColorSequenceSelection,
+            }),
+
+            EditorActions.Create(scope, {
+                LayoutOrder = 3,
+                ApplyText = "Apply Color Sequence",
+                CanApply = selection.HasColorSequenceSelection,
+                HasChanges = session.HasColorChanges,
+                OnApply = session.ApplyColorSequence,
+                OnRevert = session.ReadColorSequenceState,
+            }),
+
+            CreateLibrarySection(scope, session, selection, 4),
+        },
+    })
 end
 
 return ColorSequenceWidget

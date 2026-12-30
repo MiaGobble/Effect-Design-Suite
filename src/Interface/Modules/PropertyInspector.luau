@@ -1,805 +1,616 @@
 local PropertyInspector = {}
 
--- Constants
-local CURVE_PREVIEW_LINE_SAMPLES = 48
-local CURVE_PREVIEW_GRADIENT_SAMPLES = 19
+-- Types
+type RowInfo = {
+    Scope : any,
+    Session : any,
+    Instance : any,
+    Property : string,
+    Title : string,
+    LayoutOrder : number,
+    SearchText : any,
+    HoveredTitle : any,
+}
 
--- Services
-local HttpService = game:GetService("HttpService")
-local SelectionService = game:GetService("Selection")
+-- Constants
+const ROW_HEIGHT = 32
+const EDITOR_HEIGHT = 26
+const EDITOR_SIZE = UDim2.new(1, 0, 0, EDITOR_HEIGHT)
+const TITLE_SCALE = 0.38
+const TITLE_GAP = 22 -- Leaves space for the drag handle of a number
+const BUTTONS_WIDTH = 50
+const BUTTON_SIZE = UDim2.fromOffset(20, 20)
+const DRAG_HANDLE_WIDTH = 17
+const TEXT_PADDING = 10
+const DRAG_HANDLE = "↔"
+const ROTATION_TOLERANCE = 1e-4
+const COPY_IMAGE = "rbxassetid://103287906385313"
+const PASTE_IMAGE = "rbxassetid://89773130507890"
 
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Objects = Bin:FindFirstChild("Objects")
-local Seam = require(Packages:FindFirstChild("Seam"))
-local Jian = require(Packages:FindFirstChild("Jian"))
-local States = require(Objects:FindFirstChild("States"))
-local Components = Interface:FindFirstChild("Components")
-local Dropdown = require(Components:FindFirstChild("Dropdown"))
-local PropertyMaps = require(script.Parent:FindFirstChild("PropertyMaps"))
-local PropertyValues = require(script.Parent:FindFirstChild("PropertyValues"))
-local UiKit = require(script.Parent:FindFirstChild("UiKit"))
-local EffectOps = require(script.Parent:FindFirstChild("EffectOps"))
-local EditorSession = require(script.Parent:FindFirstChild("EditorSession"))
-local SelectionQueries = require(script.Parent:FindFirstChild("SelectionQueries"))
-local ChangeHistory = require(script.Parent:FindFirstChild("ChangeHistory"))
+local States = require(Bin.Objects.States)
+local Jian = require(Bin.Packages.Jian)
+local Seam = require(Bin.Packages.Seam)
+local PropertyMaps = require(script.Parent.PropertyMaps)
+local PropertyValues = require(script.Parent.PropertyValues)
+local EditorSession = require(script.Parent.EditorSession)
+local SelectionQueries = require(script.Parent.SelectionQueries)
+local ChangeHistory = require(script.Parent.ChangeHistory)
+local EffectLooks = require(script.Parent.EffectLooks)
 
-local function GetPreviewNumberSequence(instance, property)
-    local ReadSuccess, Value = pcall(function()
+local function ReadProperty(instance : any, property : string) : any
+    local Success, Value = pcall(function()
         return instance[property]
     end)
-    if ReadSuccess and typeof(Value) == "NumberSequence" then
-        return Value
-    end
 
-    local EncodedPoints = instance:GetAttribute(EditorSession.CurveAttributeName(property))
-    local EncodedMinRange = instance:GetAttribute(EditorSession.CurveRangeAttributeName(property, "MinRange"))
-    local EncodedMaxRange = instance:GetAttribute(EditorSession.CurveRangeAttributeName(property, "MaxRange"))
-    if typeof(EncodedPoints) == "string" then
-        local DecodeSuccess, Decoded = pcall(function()
-            return HttpService:JSONDecode(EncodedPoints)
-        end)
-        if DecodeSuccess and typeof(Decoded) == "table" and #Decoded >= 2 then
-            local MinRange = tonumber(EncodedMinRange) or 0
-            local MaxRange = tonumber(EncodedMaxRange) or 1
-            return EffectOps.BuildNumberSequenceFromCurve(Decoded, MinRange, MaxRange)
-        end
-    end
-
-    return NumberSequence.new(0.5)
+    return if Success then Value else nil
 end
 
-local function GetPreviewColorSequence(instance)
-    if SelectionQueries.HasColorSequence(instance) then
-        return instance.Color
-    end
-
-    local EncodedPoints = instance:GetAttribute(EditorSession.COLOR_SEQUENCE_ATTRIBUTE)
-    if typeof(EncodedPoints) == "string" then
-        local DecodeSuccess, Decoded = pcall(function()
-            return HttpService:JSONDecode(EncodedPoints)
-        end)
-        if DecodeSuccess and typeof(Decoded) == "table" then
-            return EffectOps.BuildColorSequenceFromOklabPoints(Decoded)
-        end
-    end
-
-    local ColorSuccess, Color = pcall(function()
-        return instance.Color
-    end)
-    if ColorSuccess and typeof(Color) == "Color3" then
-        return ColorSequence.new(Color)
-    end
-
-    return ColorSequence.new(Color3.new(1, 1, 1))
-end
-
-local function UpdateCurvePreview(previewRoot, sequence)
-    local Path = previewRoot:FindFirstChild("CurvePath")
-    local Gradient = previewRoot:FindFirstChildWhichIsA("UIGradient")
-    if typeof(sequence) ~= "NumberSequence" then
-        return
-    end
-
-    local MinValue, MaxValue = PropertyValues.GetNumberSequenceRange(sequence)
-    local ValueRange = MaxValue - MinValue
-    local ControlPoints = {}
-    local ColorKeys = {}
-
-    for index = 0, CURVE_PREVIEW_LINE_SAMPLES do
-        local Time = index / CURVE_PREVIEW_LINE_SAMPLES
-        local Value = PropertyValues.SampleNumberSequence(sequence, Time)
-        local Alpha = math.clamp((Value - MinValue) / ValueRange, 0, 1)
-        table.insert(ControlPoints, { Time = Time, Alpha = Alpha })
-    end
-
-    for index = 0, CURVE_PREVIEW_GRADIENT_SAMPLES do
-        local Time = index / CURVE_PREVIEW_GRADIENT_SAMPLES
-        local Value = PropertyValues.SampleNumberSequence(sequence, Time)
-        local Alpha = math.clamp((Value - MinValue) / ValueRange, 0, 1)
-        table.insert(ColorKeys, ColorSequenceKeypoint.new(Time, Color3.fromRGB(Alpha * 220 + 35, Alpha * 220 + 35, Alpha * 230 + 25)))
-    end
-
-    if Path then
-        local PathPoints = {}
-        local PathSuccess = pcall(function()
-            for _, sample in ControlPoints do
-                table.insert(PathPoints, Path2DControlPoint.new(UDim2.fromScale(sample.Time, 1 - sample.Alpha)))
-            end
-            Path.Closed = false
-            Path:SetControlPoints(PathPoints)
-        end)
-        Path.Visible = PathSuccess
-    end
-
-    if Gradient then
-        pcall(function()
-            Gradient.Color = ColorSequence.new(ColorKeys)
-        end)
-    end
-end
-
-local function ApplyCFrameComponentVector(property, kind, vector)
-    ChangeHistory.Record("Set " .. property .. " " .. kind, function()
+-- getValue gets each target, so an edit can keep the part of the value it doesn't change
+local function EditProperty(title : string, property : string, getValue : (target : Instance) -> any)
+    ChangeHistory.RecordEdit(`Set {title}`, function()
         for _, target in SelectionQueries.GetPropertyEditTargets() do
             pcall(function()
-                local Current = PropertyValues.ReadInstanceCFrame(target, property)
-                if kind == "Orientation" then
-                    target[property] = PropertyValues.CFrameFromPositionAndOrientation(Current.Position, vector)
-                else
-                    target[property] = PropertyValues.CFrameFromPositionAndOrientation(vector, PropertyValues.GetCFrameOrientationDegrees(Current))
-                end
+                target[property] = getValue(target)
             end)
         end
     end)
 end
 
-local function AssignProperty(property, value)
-    ChangeHistory.Record("Set " .. property, function()
-        for _, target in SelectionQueries.GetPropertyEditTargets() do
-            pcall(function()
-                target[property] = value
-            end)
-        end
-    end)
+local function GetPosition(cframe : CFrame) : Vector3
+    return cframe.Position
 end
 
-local function CreateSplitNumericInputs(scope, parent, position, size, placeholders, getNumbers, applyNumbers, instance, property)
-    local Count = #placeholders
-    local GapDeduction = math.ceil(4 * (Count - 1) / Count)
-    local Host = scope:New("Frame", {
-        Parent = parent,
-        Position = position,
-        Size = size,
-        BackgroundTransparency = 1,
+local function GetRotation(orientation : Vector3) : CFrame
+    return PropertyValues.CFrameFromPositionAndOrientation(Vector3.zero, orientation)
+end
 
-        [Seam.Children] = {
-            scope:New("UIListLayout", {
-                FillDirection = Enum.FillDirection.Horizontal,
-                Padding = UDim.new(0, 4),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-                VerticalAlignment = Enum.VerticalAlignment.Center,
-            }),
-        },
-    })
+local function WithPosition(cframe : CFrame, position : Vector3) : CFrame
+    return cframe.Rotation + position
+end
 
-    local Numbers = getNumbers()
-    local FieldStates = {}
-    local FocusedCount = 0
+local function WithOrientation(cframe : CFrame, orientation : Vector3) : CFrame
+    return GetRotation(orientation) + cframe.Position
+end
 
-    for index, placeholder in placeholders do
-        local FieldState = scope:Value(tostring(Numbers[index] or 0))
-        FieldStates[index] = FieldState
-
-        local Box = UiKit.CreateBoundTextBox(
-            scope,
-            Host,
-            FieldState,
-            true,
-            placeholder,
-            UDim2.fromOffset(0, 0),
-            UDim2.new(1 / Count, -GapDeduction, 1, -4),
-            {
-                Focused = function()
-                    FocusedCount += 1
-                end,
-                FocusLost = function()
-                    FocusedCount = math.max(FocusedCount - 1, 0)
-
-                    local Parsed = {}
-                    for fieldIndex, fieldState in FieldStates do
-                        local Number = tonumber(fieldState.Value)
-                        if not Number then
-                            local Latest = getNumbers()
-                            for resetIndex, resetState in FieldStates do
-                                resetState.Value = tostring(Latest[resetIndex] or 0)
-                            end
-                            return
-                        end
-
-                        Parsed[fieldIndex] = Number
-                    end
-
-                    applyNumbers(Parsed)
-                end,
-            }
-        )
-        Box.LayoutOrder = index
+-- One rotation has many orientations, so the shown one stays while it still matches
+local function GetOrientation(cframe : CFrame, shownOrientation : Vector3?) : Vector3
+    if shownOrientation and GetRotation(shownOrientation):FuzzyEq(cframe.Rotation, ROTATION_TOLERANCE) then
+        return shownOrientation
     end
 
-    scope:OnChanged(instance, function(changedProperty)
-        if changedProperty ~= property or FocusedCount > 0 then
-            return
-        end
-
-        local Latest = getNumbers()
-        for index, fieldState in FieldStates do
-            fieldState.Value = tostring(Latest[index] or 0)
-        end
-    end)
+    return PropertyValues.GetCFrameOrientationDegrees(cframe)
 end
 
-local function CreateSequencePreviewButton(scope, parent, size, isColorSequence, instance, property, callback)
-    local Button = scope:New("TextButton", {
-        Parent = parent,
-        Position = UDim2.new(0.28, 0, 0, 4),
-        Size = UDim2.new(size.X.Scale, size.X.Offset, 1, -8),
-        BackgroundColor3 = if isColorSequence then Color3.new(1, 1, 1) else Color3.fromRGB(28, 28, 32),
-        BorderSizePixel = 0,
-        Text = "",
-        AutoButtonColor = false,
-        [Seam.OnEvent("Activated")] = callback,
-    })
+local CFRAME_PARTS = {
+    Position = {
+        Get = GetPosition,
+        With = WithPosition,
+    },
 
-    scope:New("UICorner", {
-        Parent = Button,
-        CornerRadius = UDim.new(0, 6),
-    })
-    scope:New("UIStroke", {
-        Parent = Button,
-        Color = Color3.fromRGB(56, 56, 56),
-        Thickness = 1,
-    })
-
-    local Gradient = scope:New("UIGradient", {
-        Parent = Button,
-    })
-
-    if not isColorSequence then
-        pcall(function()
-            local Path = Instance.new("Path2D")
-            Path.Name = "CurvePath"
-            Path.Thickness = 1.5
-            Path.Color3 = Color3.fromRGB(186, 214, 255)
-            Path.ZIndex = 2
-            Path.Closed = false
-            Path.Parent = Button
-        end)
-    end
-
-    local function RefreshPreview()
-        if isColorSequence then
-            Gradient.Color = GetPreviewColorSequence(instance)
-        else
-            UpdateCurvePreview(Button, GetPreviewNumberSequence(instance, property))
-        end
-    end
-
-    RefreshPreview()
-    scope:OnChanged(instance, function(changedProperty)
-        if changedProperty == property then
-            RefreshPreview()
-        end
-    end)
-    scope:AddObject(instance.AttributeChanged:Connect(RefreshPreview))
-
-    return Button
-end
-
-local function CreateBooleanEditor(context)
-    local BoolState = context.Scope:Value(context.CurrentValue == true)
-    local IsSyncing = false
-
-    context.Scope:New(Jian.Checkbox, {
-        Parent = context.Row,
-        Position = UDim2.new(0.28, 0, 0, 8),
-        Size = UDim2.new(context.ValueSize.X.Scale, context.ValueSize.X.Offset, 0, 20),
-        Title = "",
-        Active = true,
-        Value = BoolState,
-    })
-
-    context.Scope:OnChanged(BoolState, function()
-        if IsSyncing then
-            return
-        end
-
-        AssignProperty(context.Property, BoolState.Value)
-    end)
-
-    context.Scope:OnChanged(context.Instance, function(changedProperty)
-        if changedProperty ~= context.Property then
-            return
-        end
-
-        local ValueSuccess, Value = pcall(function()
-            return context.Instance[context.Property]
-        end)
-        if not ValueSuccess or Value == BoolState.Value then
-            return
-        end
-
-        IsSyncing = true
-        BoolState.Value = Value == true
-        IsSyncing = false
-    end)
-end
-
-local function CreateVector3Editor(context)
-    CreateSplitNumericInputs(
-        context.Scope,
-        context.Row,
-        UDim2.new(0.28, 0, 0, 0),
-        context.ValueSize,
-        { "X", "Y", "Z" },
-        function()
-            if context.CFrameKind then
-                local Vector = PropertyValues.GetCFrameComponentVector(context.Instance, context.Property, context.CFrameKind)
-                return { Vector.X, Vector.Y, Vector.Z }
-            end
-
-            local LatestSuccess, LatestValue = pcall(function()
-                return context.Instance[context.Property]
-            end)
-            if LatestSuccess and typeof(LatestValue) == "Vector3" then
-                return { LatestValue.X, LatestValue.Y, LatestValue.Z }
-            end
-
-            return { 0, 0, 0 }
-        end,
-        function(numbers)
-            local Value = Vector3.new(numbers[1], numbers[2], numbers[3])
-            if context.CFrameKind then
-                ApplyCFrameComponentVector(context.Property, context.CFrameKind, Value)
-                return
-            end
-
-            AssignProperty(context.Property, Value)
-        end,
-        context.Instance,
-        context.Property
-    )
-end
-
-local function CreateNumberRangeEditor(context)
-    CreateSplitNumericInputs(
-        context.Scope,
-        context.Row,
-        UDim2.new(0.28, 0, 0, 0),
-        context.ValueSize,
-        { "Min", "Max" },
-        function()
-            local LatestSuccess, LatestValue = pcall(function()
-                return context.Instance[context.Property]
-            end)
-            if LatestSuccess and typeof(LatestValue) == "NumberRange" then
-                return { LatestValue.Min, LatestValue.Max }
-            end
-
-            return { 0, 0 }
-        end,
-        function(numbers)
-            local MinValue = numbers[1]
-            local MaxValue = numbers[2]
-            if MinValue > MaxValue then
-                MinValue, MaxValue = MaxValue, MinValue
-            end
-
-            AssignProperty(context.Property, NumberRange.new(MinValue, MaxValue))
-        end,
-        context.Instance,
-        context.Property
-    )
-end
-
-local function CreateEnumEditor(context)
-    local EnumState = context.Scope:Value(context.CurrentValue.Name)
-    local EnumOptions = PropertyValues.GetEnumItemNames(context.CurrentValue)
-    local IsSyncing = false
-    local DropdownHost = context.Scope:New("Frame", {
-        Parent = context.Row,
-        Position = UDim2.new(0.28, 0, 0, 0),
-        Size = context.ValueSize,
-        BackgroundTransparency = 1,
-        ClipsDescendants = false,
-        ZIndex = 40,
-    })
-
-    context.Scope:New(Dropdown, {
-        Parent = DropdownHost,
-        Value = EnumState,
-        Options = EnumOptions,
-        Active = true,
-    })
-
-    context.Scope:OnChanged(EnumState, function()
-        if IsSyncing then
-            return
-        end
-
-        local ItemSuccess, Item = pcall(function()
-            return context.CurrentValue.EnumType[EnumState.Value]
-        end)
-        if not ItemSuccess or typeof(Item) ~= "EnumItem" then
-            return
-        end
-
-        AssignProperty(context.Property, Item)
-    end)
-
-    context.Scope:OnChanged(context.Instance, function(changedProperty)
-        if changedProperty ~= context.Property then
-            return
-        end
-
-        local ValueSuccess, Value = pcall(function()
-            return context.Instance[context.Property]
-        end)
-        if not ValueSuccess or typeof(Value) ~= "EnumItem" or Value.Name == EnumState.Value then
-            return
-        end
-
-        IsSyncing = true
-        EnumState.Value = Value.Name
-        IsSyncing = false
-    end)
-end
-
-local function CreateTextEditor(context)
-    local TextState = context.Scope:Value(if context.Success then PropertyValues.Format(context.CurrentValue) else "")
-    local IsFocused = false
-
-    UiKit.CreateBoundTextBox(
-        context.Scope,
-        context.Row,
-        TextState,
-        true,
-        context.Property,
-        UDim2.new(0.28, 0, 0, 0),
-        context.ValueSize,
-        {
-            Focused = function()
-                IsFocused = true
-            end,
-            FocusLost = function()
-                IsFocused = false
-
-                local LatestSuccess, LatestValue = pcall(function()
-                    return context.Instance[context.Property]
-                end)
-                if not LatestSuccess then
-                    return
-                end
-
-                local Parsed = PropertyValues.Parse(LatestValue, TextState.Value)
-                if Parsed == nil then
-                    TextState.Value = PropertyValues.Format(LatestValue)
-                    return
-                end
-
-                AssignProperty(context.Property, Parsed)
-            end,
-        }
-    )
-
-    context.Scope:OnChanged(context.Instance, function(changedProperty)
-        if changedProperty ~= context.Property or IsFocused then
-            return
-        end
-
-        local ValueSuccess, Value = pcall(function()
-            return context.Instance[context.Property]
-        end)
-        if ValueSuccess then
-            TextState.Value = PropertyValues.Format(Value)
-        end
-    end)
-end
-
-local function FormatInstanceLabel(value)
-    if typeof(value) ~= "Instance" then
-        return "nil"
-    end
-
-    return value.Name
-end
-
-local function IsCompatibleInstance(candidate, expectedClass)
-    if typeof(candidate) ~= "Instance" then
-        return false
-    end
-
-    if not expectedClass or expectedClass == "Instance" or expectedClass == "Object" then
-        return true
-    end
-
-    local Success, Result = pcall(function()
-        return candidate:IsA(expectedClass)
-    end)
-    return Success and Result == true
-end
-
-local ActiveInstancePick = nil
-
-local function StopInstancePick(restoreSelection)
-    local Pick = ActiveInstancePick
-    ActiveInstancePick = nil
-    States.IsPickingInstance.Value = false
-
-    if not Pick then
-        return
-    end
-
-    if Pick.Connection then
-        Pick.Connection:Disconnect()
-    end
-
-    if Pick.WaitingState then
-        Pick.WaitingState.Value = false
-    end
-
-    if restoreSelection and Pick.OriginalSelection then
-        SelectionService:Set(Pick.OriginalSelection)
-    end
-end
-
-local function CreateInstanceEditor(context)
-    local ExpectedClass = PropertyMaps.GetInstancePropertyClass(context.Instance, context.Property) or "Instance"
-    local LabelState = context.Scope:Value(FormatInstanceLabel(context.CurrentValue))
-    local WaitingState = context.Scope:Value(false)
-
-    context.Scope:New(Jian.TextButton, {
-        Parent = context.Row,
-        Position = UDim2.new(0.28, 0, 0, 0),
-        Size = context.ValueSize,
-        Text = context.Scope:Computed(function(use)
-            if use(WaitingState) then
-                return "Select..."
-            end
-
-            return use(LabelState)
-        end),
-        Active = true,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        [Seam.OnEvent("Activated")] = function()
-            if ActiveInstancePick and ActiveInstancePick.Instance == context.Instance and ActiveInstancePick.Property == context.Property then
-                StopInstancePick(true)
-                return
-            end
-
-            StopInstancePick(true)
-
-            local OriginalSelection = table.clone(SelectionService:Get())
-            WaitingState.Value = true
-            States.IsPickingInstance.Value = true
-
-            local Pick = {
-                Instance = context.Instance,
-                Property = context.Property,
-                OriginalSelection = OriginalSelection,
-                WaitingState = WaitingState,
-                Connection = nil,
-            }
-            ActiveInstancePick = Pick
-
-            Pick.Connection = SelectionService.SelectionChanged:Connect(function()
-                if ActiveInstancePick ~= Pick then
-                    return
-                end
-
-                local Selected = SelectionService:Get()
-                if #Selected ~= 1 then
-                    return
-                end
-
-                local Candidate = Selected[1]
-                if not IsCompatibleInstance(Candidate, ExpectedClass) then
-                    return
-                end
-
-                StopInstancePick(false)
-                AssignProperty(context.Property, Candidate)
-                LabelState.Value = FormatInstanceLabel(Candidate)
-                SelectionService:Set(OriginalSelection)
-            end)
-            context.Scope:AddObject(Pick.Connection)
-        end,
-    })
-
-    context.Scope:OnChanged(context.Instance, function(changedProperty)
-        if changedProperty ~= context.Property or WaitingState.Value then
-            return
-        end
-
-        local ValueSuccess, Value = pcall(function()
-            return context.Instance[context.Property]
-        end)
-        if ValueSuccess then
-            LabelState.Value = FormatInstanceLabel(Value)
-        end
-    end)
-end
-
-local function CreateSequenceEditor(context)
-    CreateSequencePreviewButton(
-        context.Scope,
-        context.Row,
-        context.ValueSize,
-        context.IsColorSequence,
-        context.Instance,
-        context.Property,
-        function()
-            if context.IsColorSequence then
-                context.Session.OpenColorSequenceEditor()
-            else
-                context.Session.OpenCurveEditor(context.Property)
-            end
-        end
-    )
-end
-
-local ROW_EDITORS = {
-    Sequence = CreateSequenceEditor,
-    boolean = CreateBooleanEditor,
-    Vector3 = CreateVector3Editor,
-    NumberRange = CreateNumberRangeEditor,
-    EnumItem = CreateEnumEditor,
-    Instance = CreateInstanceEditor,
-    Default = CreateTextEditor,
+    Orientation = {
+        Get = GetOrientation,
+        With = WithOrientation,
+    },
 }
 
-local function CreateInspectorPropertyRow(scope, session, instance, property : string, layoutOrder : number, displayName : string?, cframeKind : string?)
-    local Row = UiKit.CreateRow(scope, layoutOrder)
-    local IconClusterWidth = UiKit.GetPropertyIconClusterWidth()
-    local ValueSize = UDim2.new(0.72, -IconClusterWidth - 4, 1, 0)
+-- Keeps a state and a property equal. The property is read back after an edit, because the engine can clamp or refuse a value.
+local function BindProperty(row : RowInfo, read : (shownValue : any) -> any, write : (value : any) -> ()) : any
+    local State = row.Scope:Value(read(nil))
 
-    scope:New(Jian.Text, {
-        Parent = Row,
-        Text = displayName or property,
-        Size = UDim2.new(0.28, -4, 1, 0),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        ClipsDescendants = true,
-    })
+    row.Scope:AddObject(row.Instance:GetPropertyChangedSignal(row.Property):Connect(function()
+        State:Set(read(State:Get()))
+    end))
 
-    local Success, CurrentValue = pcall(function()
-        return instance[property]
-    end)
-    local ValueType = if Success then typeof(CurrentValue) else nil
-    local IsColorSequence = PropertyMaps.IsColorSequenceProperty(instance, property) or ValueType == "ColorSequence"
-    local IsCurve = (not IsColorSequence) and (PropertyMaps.IsCurveProperty(instance, property) or ValueType == "NumberSequence")
-
-    local Context = {
-        Scope = scope,
-        Session = session,
-        Row = Row,
-        Instance = instance,
-        Property = property,
-        ValueSize = ValueSize,
-        Success = Success,
-        CurrentValue = CurrentValue,
-        CFrameKind = cframeKind,
-        IsColorSequence = IsColorSequence,
-    }
-
-    local InstanceClass = PropertyMaps.GetInstancePropertyClass(instance, property)
-    local EditorKey = if IsCurve or IsColorSequence then
-        "Sequence"
-    elseif cframeKind then
-        "Vector3"
-    elseif InstanceClass or ValueType == "Instance" then
-        "Instance"
-    else
-        ValueType
-    local Editor = ROW_EDITORS[EditorKey] or ROW_EDITORS.Default
-    Editor(Context)
-
-    UiKit.CreatePropertyIconButton(scope, Row, UiKit.COPY_BUTTON_IMAGE_ID, -IconClusterWidth, function()
-        local CopySuccess, Value = pcall(function()
-            if cframeKind then
-                return PropertyValues.GetCFrameComponentVector(instance, property, cframeKind)
-            end
-
-            return instance[property]
-        end)
-        if CopySuccess then
-            session.CopiedValue.Value = Value
-        end
-    end)
-
-    UiKit.CreatePropertyIconButton(scope, Row, UiKit.PASTE_BUTTON_IMAGE_ID, -UiKit.PROPERTY_ICON_BUTTON_SIZE, function()
-        local Value = session.CopiedValue.Value
-        if Value == nil then
+    row.Scope:OnChanged(State, function()
+        if State:Get() == read(State:Get()) then
             return
         end
 
-        if cframeKind then
-            if typeof(Value) == "CFrame" then
-                Value = if cframeKind == "Orientation" then PropertyValues.GetCFrameOrientationDegrees(Value) else Value.Position
-            end
-
-            if typeof(Value) == "Vector3" then
-                ApplyCFrameComponentVector(property, cframeKind, Value)
-            end
-
-            return
-        end
-
-        AssignProperty(property, Value)
+        write(State:Get())
+        State:Set(read(State:Get()))
     end)
 
-    return Row
+    return State
 end
 
-function PropertyInspector.Mount(scope, parent, session)
-    local Host = scope:New("Frame", {
-        Parent = parent,
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = 3,
+local function BindValue(row : RowInfo) : any
+    return BindProperty(row, function()
+        return ReadProperty(row.Instance, row.Property)
+    end, function(value)
+        EditProperty(row.Title, row.Property, function()
+            return value
+        end)
+    end)
+end
+
+local function BindSequence(row : RowInfo, read : () -> any) : any
+    local State = row.Scope:Value(read())
+
+    row.Scope:OnChanged(row.Instance, function(property : string)
+        if property == row.Property then
+            State:Set(read())
+        end
+    end)
+
+    row.Scope:AddObject(row.Instance.AttributeChanged:Connect(function()
+        State:Set(read())
+    end))
+
+    return State
+end
+
+local function CreateColorSequenceEditor(row : RowInfo) : GuiObject
+    return row.Scope:SequencePreview({
+        Size = EDITOR_SIZE,
+
+        Value = BindSequence(row, function()
+            if SelectionQueries.HasColorSequence(row.Instance) then
+                return row.Instance.Color
+            end
+
+            return Jian.ColorPoints.ToColorSequence(EditorSession.ReadColorPoints(row.Instance))
+        end),
+
+        [Seam.OnEvent "Activated"] = row.Session.OpenColorSequenceEditor,
+    })
+end
+
+local function CreateCurveEditor(row : RowInfo) : GuiObject
+    return row.Scope:SequencePreview({
+        Size = EDITOR_SIZE,
+
+        Value = BindSequence(row, function()
+            local Value = ReadProperty(row.Instance, row.Property)
+
+            if typeof(Value) == "NumberSequence" then
+                return Value
+            end
+
+            return Jian.CurvePoints.ToNumberSequence(EditorSession.ReadCurve(row.Instance, row.Property))
+        end),
+
+        [Seam.OnEvent "Activated"] = function()
+            row.Session.OpenCurveEditor(row.Property)
+        end,
+    })
+end
+
+local function CreateNumberEditor(row : RowInfo) : GuiObject
+    return row.Scope:NumberInput({
+        -- The handle hangs over the left edge, so the box lines up with the other editors
+        Size = EDITOR_SIZE + UDim2.fromOffset(DRAG_HANDLE_WIDTH, 0),
+        Title = DRAG_HANDLE,
+        Value = BindValue(row),
+    })
+end
+
+local function CreateVectorEditor(row : RowInfo) : GuiObject
+    return row.Scope:VectorInput({
+        Size = EDITOR_SIZE,
+        Value = BindValue(row),
+    })
+end
+
+local function CreateBooleanEditor(row : RowInfo) : GuiObject
+    return row.Scope:Checkbox({
+        Size = UDim2.new(1, 0, 0, 20),
+        Value = BindValue(row),
+    })
+end
+
+local function CreateEnumEditor(row : RowInfo, value : EnumItem) : GuiObject
+    return row.Scope:Dropdown({
+        Size = EDITOR_SIZE,
+        Options = PropertyValues.GetEnumItemNames(value),
+
+        Value = BindProperty(row, function()
+            return ReadProperty(row.Instance, row.Property).Name
+        end, function(name)
+            EditProperty(row.Title, row.Property, function()
+                return value.EnumType[name]
+            end)
+        end),
+    })
+end
+
+local function CreateInstanceEditor(row : RowInfo) : GuiObject
+    local IsPicking = row.Scope:Value(false)
+
+    row.Scope:OnChanged(IsPicking, function()
+        States.IsPickingInstance:Set(IsPicking:Get())
+    end)
+
+    return row.Scope:InstancePicker({
+        Size = EDITOR_SIZE,
+        Value = BindValue(row),
+        ClassName = PropertyMaps.GetInstancePropertyClass(row.Instance, row.Property),
+        IsPicking = IsPicking,
+    })
+end
+
+local function CreateTextEditor(row : RowInfo) : GuiObject
+    local IsFocused = false
+
+    local Text = BindProperty(row, function(shownText)
+        -- Text that is still being typed isn't a value yet
+        return if IsFocused then shownText else PropertyValues.Format(ReadProperty(row.Instance, row.Property))
+    end, function(text)
+        local Value = PropertyValues.Parse(ReadProperty(row.Instance, row.Property), text)
+
+        if Value ~= nil then
+            EditProperty(row.Title, row.Property, function()
+                return Value
+            end)
+        end
+    end)
+
+    return row.Scope:TextBox({
+        Size = EDITOR_SIZE,
+        Value = Text,
+        PlaceholderText = row.Property,
+        ClearTextOnFocus = false,
+        ClipsDescendants = true,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = Enum.TextXAlignment.Left,
+
+        [Seam.OnEvent "Focused"] = function()
+            IsFocused = true
+        end,
+
+        [Seam.OnEvent "FocusLost"] = function()
+            local TypedText = Text:Get()
+
+            -- The state already holds the typed text, so it goes back to the old text first to count as a change
+            IsFocused = false
+            Text:Set(PropertyValues.Format(ReadProperty(row.Instance, row.Property)))
+            Text:Set(TypedText)
+        end,
 
         [Seam.Children] = {
-            scope:New("UIListLayout", {
-                Padding = UDim.new(0, 4),
-                SortOrder = Enum.SortOrder.LayoutOrder,
+            row.Scope:New("UIPadding", {
+                PaddingLeft = UDim.new(0, TEXT_PADDING),
+                PaddingRight = UDim.new(0, TEXT_PADDING),
+            }),
+        },
+    })
+end
+
+local VALUE_EDITORS = {
+    number = CreateNumberEditor,
+    Vector2 = CreateVectorEditor,
+    Vector3 = CreateVectorEditor,
+    NumberRange = CreateVectorEditor,
+    boolean = CreateBooleanEditor,
+    EnumItem = CreateEnumEditor,
+}
+
+local function GetEditorCreator(instance : Instance, property : string, value : any) : (row : RowInfo, value : any) -> GuiObject
+    if typeof(value) == "ColorSequence" or PropertyMaps.IsColorSequenceProperty(instance, property) then
+        return CreateColorSequenceEditor
+    end
+
+    if typeof(value) == "NumberSequence" or PropertyMaps.IsCurveProperty(instance, property) then
+        return CreateCurveEditor
+    end
+
+    if PropertyMaps.GetInstancePropertyClass(instance, property) then
+        return CreateInstanceEditor
+    end
+
+    return VALUE_EDITORS[typeof(value)] or CreateTextEditor
+end
+
+local function MatchesSearch(title : string, searchText : string) : boolean
+    return title:lower():find(searchText:lower(), 1, true) ~= nil
+end
+
+local function CanPasteValue(row : RowInfo, value : any, copiedValue : any) : boolean
+    local ClassName = PropertyMaps.GetInstancePropertyClass(row.Instance, row.Property)
+
+    if ClassName then
+        return typeof(copiedValue) == "Instance" and copiedValue:IsA(ClassName)
+    end
+
+    if typeof(value) == "EnumItem" then
+        return typeof(copiedValue) == "EnumItem" and copiedValue.EnumType == value.EnumType
+    end
+
+    return copiedValue ~= nil and typeof(copiedValue) == typeof(value)
+end
+
+local function CanPasteVector(copiedValue : any) : boolean
+    return typeof(copiedValue) == "Vector3" or typeof(copiedValue) == "CFrame"
+end
+
+local function CreateClipboardButtons(row : RowInfo, copy : () -> any, canPaste : (value : any) -> boolean, paste : (value : any) -> ()) : Frame
+    local Scope = row.Scope
+
+    return Scope:Row({
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, BUTTONS_WIDTH, 1, 0),
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 4),
+
+        Visible = Scope:Computed(function(use)
+            return use(row.HoveredTitle) == row.Title
+        end),
+
+        [Seam.Children] = {
+            Scope:IconButton({
+                LayoutOrder = 1,
+                Size = BUTTON_SIZE,
+                Image = COPY_IMAGE,
+                Tooltip = "Copy",
+
+                [Seam.OnEvent "Activated"] = function()
+                    row.Session.Clipboard:Set({Value = copy()})
+                end,
+            }),
+
+            Scope:IconButton({
+                LayoutOrder = 2,
+                Size = BUTTON_SIZE,
+                Image = PASTE_IMAGE,
+                Tooltip = "Paste",
+
+                Active = Scope:Computed(function(use)
+                    return canPaste(use(row.Session.Clipboard).Value)
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    paste(row.Session.Clipboard:Get().Value)
+                end,
+            }),
+        },
+    })
+end
+
+local function CreateRow(row : RowInfo, editor : GuiObject, clipboardButtons : Frame) : Frame
+    local Scope = row.Scope
+
+    editor.AnchorPoint = Vector2.new(1, 0.5)
+    editor.Position = UDim2.fromScale(1, 0.5)
+
+    return Scope:New("Frame", {
+        LayoutOrder = row.LayoutOrder,
+        Size = UDim2.new(1, 0, 0, ROW_HEIGHT),
+        BackgroundTransparency = 1,
+
+        Visible = Scope:Computed(function(use)
+            return MatchesSearch(row.Title, use(row.SearchText))
+        end),
+
+        [Seam.OnEvent "MouseEnter"] = function()
+            row.HoveredTitle:Set(row.Title)
+        end,
+
+        -- The mouse can enter the next row before it leaves this one
+        [Seam.OnEvent "MouseLeave"] = function()
+            if row.HoveredTitle:Get() == row.Title then
+                row.HoveredTitle:Set("")
+            end
+        end,
+
+        [Seam.Children] = {
+            Scope:Text({
+                Size = UDim2.new(TITLE_SCALE, -TITLE_GAP, 1, 0),
+                AutomaticSize = Enum.AutomaticSize.None,
+                Text = row.Title,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+
+                TextColor3 = Scope:Computed(function(use)
+                    return if use(row.HoveredTitle) == row.Title then Jian.Styles.TextColor else Jian.Styles.TextColorMuted
+                end),
+            }),
+
+            Scope:New("Frame", {
+                Position = UDim2.fromScale(TITLE_SCALE, 0),
+                Size = UDim2.new(1 - TITLE_SCALE, -BUTTONS_WIDTH, 1, 0),
+                BackgroundTransparency = 1,
+                [Seam.Children] = editor,
+            }),
+
+            clipboardButtons,
+        },
+    })
+end
+
+local function CreateValueRow(row : RowInfo, value : any) : Frame
+    local Editor = GetEditorCreator(row.Instance, row.Property, value)(row, value)
+
+    return CreateRow(row, Editor, CreateClipboardButtons(row, function()
+        return ReadProperty(row.Instance, row.Property)
+    end, function(copiedValue)
+        return CanPasteValue(row, value, copiedValue)
+    end, function(copiedValue)
+        EditProperty(row.Title, row.Property, function()
+            return copiedValue
+        end)
+    end))
+end
+
+local function EditCFrame(row : RowInfo, part : {[string] : any}, value : Vector3)
+    EditProperty(row.Title, row.Property, function(target)
+        return part.With(target[row.Property], value)
+    end)
+end
+
+local function CreateCFrameRow(row : RowInfo, partName : string) : Frame
+    local Part = CFRAME_PARTS[partName]
+
+    local Vector = BindProperty(row, function(shownValue)
+        return Part.Get(row.Instance[row.Property], shownValue)
+    end, function(value)
+        EditCFrame(row, Part, value)
+    end)
+
+    local Editor = row.Scope:VectorInput({
+        Size = EDITOR_SIZE,
+        Value = Vector,
+    })
+
+    return CreateRow(row, Editor, CreateClipboardButtons(row, function()
+        return Vector:Get()
+    end, CanPasteVector, function(copiedValue)
+        EditCFrame(row, Part, if typeof(copiedValue) == "CFrame" then Part.Get(copiedValue) else copiedValue)
+    end))
+end
+
+-- Also returns the titles, which the search uses to know if any row is left
+local function CreateRows(scope : any, session : any, instance : any, searchText : any) : ({Frame}, {string})
+    local Rows = {}
+    local Titles = {}
+    local HoveredTitle = scope:Value("")
+
+    for index, property in PropertyMaps.GetInspectorProperties(instance) do
+        local Value = ReadProperty(instance, property)
+
+        local Row = {
+            Scope = scope,
+            Session = session,
+            Instance = instance,
+            Property = property,
+            Title = property,
+            LayoutOrder = index * 2,
+            SearchText = searchText,
+            HoveredTitle = HoveredTitle,
+        }
+
+        if typeof(Value) ~= "CFrame" then
+            table.insert(Rows, CreateValueRow(Row, Value))
+            table.insert(Titles, Row.Title)
+            continue
+        end
+
+        for order, partName in {"Position", "Orientation"} do
+            local PartRow = table.clone(Row)
+            PartRow.Title = if property == "CFrame" then partName else `{property} {partName}`
+            PartRow.LayoutOrder += order - 1
+
+            table.insert(Rows, CreateCFrameRow(PartRow, partName))
+            table.insert(Titles, PartRow.Title)
+        end
+    end
+
+    return Rows, Titles
+end
+
+local function CreateLookButtons(scope : any, clipboard : any) : Frame
+    return scope:Row({
+        LayoutOrder = 2,
+
+        [Seam.Children] = {
+            scope:TextButton({
+                LayoutOrder = 1,
+                Size = UDim2.new(0.5, -4, 1, 0),
+                Text = "Copy All",
+
+                Active = scope:Computed(function(use)
+                    return EffectLooks.CanCopy(use(States.RawSelection)[1])
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    clipboard:Set({Look = EffectLooks.Read(States.RawSelection:Get()[1])})
+                end,
+            }),
+
+            scope:TextButton({
+                LayoutOrder = 2,
+                Size = UDim2.new(0.5, -4, 1, 0),
+                Text = "Paste All",
+
+                Active = scope:Computed(function(use)
+                    local Inspected = use(States.RawSelection)[1]
+                    local Look = use(clipboard).Look
+
+                    return Inspected ~= nil and Look ~= nil and Look.ClassName == Inspected.ClassName
+                end),
+
+                [Seam.OnEvent "Activated"] = function()
+                    EffectLooks.Apply(clipboard:Get().Look, SelectionQueries.GetPropertyEditTargets())
+                end,
+            }),
+        },
+    })
+end
+
+function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Frame
+    local SearchText = scope:Value("")
+    local RowTitles = scope:Value({})
+    local InspectorScope = nil
+
+    local RowList = scope:New("Frame", {
+        LayoutOrder = 3,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+
+        [Seam.Children] = {
+            scope:ListLayout({
+                Padding = UDim.new(0, 0),
             }),
         },
     })
 
-    local InspectorScope = nil
-
-    local function RefreshPropertyInspector()
-        if States.IsPickingInstance.Value then
-            return
-        end
-
-        StopInstancePick(false)
+    scope:OnChanged(States.RawSelection, function()
         if InspectorScope then
-            if scope.Trove then
-                scope.Trove:Pop(InspectorScope)
-            end
             InspectorScope:Destroy()
         end
 
         InspectorScope = scope:InnerScope()
 
         local Inspected = SelectionQueries.GetInspectedInstance()
-        if not Inspected then
+
+        if Inspected == nil then
             return
         end
 
-        local LayoutOrder = 0
-        for _, property in PropertyMaps.GetInspectorProperties(Inspected) do
-            local ReadSuccess, Value = pcall(function()
-                return Inspected[property]
-            end)
+        local Rows, Titles = CreateRows(InspectorScope, properties.Session, Inspected, SearchText)
+        RowTitles:Set(Titles)
 
-            if ReadSuccess and typeof(Value) == "CFrame" then
-                LayoutOrder += 1
-                CreateInspectorPropertyRow(
-                    InspectorScope,
-                    session,
-                    Inspected,
-                    property,
-                    LayoutOrder,
-                    PropertyValues.GetCFrameComponentLabel(property, "Position"),
-                    "Position"
-                ).Parent = Host
-                LayoutOrder += 1
-                CreateInspectorPropertyRow(
-                    InspectorScope,
-                    session,
-                    Inspected,
-                    property,
-                    LayoutOrder,
-                    PropertyValues.GetCFrameComponentLabel(property, "Orientation"),
-                    "Orientation"
-                ).Parent = Host
-            else
-                LayoutOrder += 1
-                CreateInspectorPropertyRow(InspectorScope, session, Inspected, property, LayoutOrder).Parent = Host
-            end
+        for _, row in Rows do
+            row.Parent = RowList
         end
-    end
+    end)
 
-    scope:OnChanged(States.RawSelection, RefreshPropertyInspector)
-    RefreshPropertyInspector()
+    return scope:ListSection({
+        LayoutOrder = properties.LayoutOrder,
+        Text = "Properties",
+        DefaultOpen = true,
+        Visible = properties.Visible,
 
-    return Host
+        [Seam.Children] = {
+            scope:SearchBox({
+                LayoutOrder = 1,
+                Value = SearchText,
+                PlaceholderText = "Search properties",
+            }),
+
+            CreateLookButtons(scope, properties.Session.Clipboard),
+            RowList,
+
+            scope:Text({
+                LayoutOrder = 4,
+                Text = "No properties match your search",
+                Active = false,
+
+                Visible = scope:Computed(function(use)
+                    for _, title in use(RowTitles) do
+                        if MatchesSearch(title, use(SearchText)) then
+                            return false
+                        end
+                    end
+
+                    return true
+                end),
+            }),
+        },
+    })
 end
 
 return PropertyInspector

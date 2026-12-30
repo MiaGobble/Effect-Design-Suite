@@ -1,162 +1,201 @@
 local Editing = {}
 
 -- Constants
-local WIDGET_ID = "EffectDesignerSuiteEditing"
-local WIDGET_TITLE = "Effect Designer Suite — Editing"
-local WIDGET_WIDTH = 320
-local WIDGET_HEIGHT = 480
-local MATH_OPERATIONS = {
-    { Order = 4, Text = "Add", Operation = "add" },
-    { Order = 5, Text = "Subtract", Operation = "subtract" },
-    { Order = 6, Text = "Multiply", Operation = "multiply" },
-    { Order = 7, Text = "Divide", Operation = "divide" },
+const MATH_OPERATIONS = {"Add", "Subtract", "Multiply", "Divide"}
+
+const MATH_PROPERTIES = {
+    "Size",
+    "Transparency",
+    "Squash",
+    "Speed",
+    "Lifetime",
+    "Rate",
+    "Rotation",
+    "RotSpeed",
+    "Drag",
+    "Brightness",
+    "LightEmission",
+    "LightInfluence",
+    "ZOffset",
+    "TimeScale",
+    "VelocityInheritance",
+    "FlipbookFramerate",
 }
 
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Objects = Bin:FindFirstChild("Objects")
-local Seam = require(Packages:FindFirstChild("Seam"))
-local Jian = require(Packages:FindFirstChild("Jian"))
-local States = require(Objects:FindFirstChild("States"))
-local EmitUtils = require(Interface:FindFirstChild("EmitUtils"))
-local Components = Interface:FindFirstChild("Components")
-local Modules = Interface:FindFirstChild("Modules")
-local SliderInput = require(Components:FindFirstChild("SliderInput"))
-local UiKit = require(Modules:FindFirstChild("UiKit"))
-local PropertyMaps = require(Modules:FindFirstChild("PropertyMaps"))
-local EffectOps = require(Modules:FindFirstChild("EffectOps"))
+local States = require(Bin.Objects.States)
+local Seam = require(Bin.Packages.Seam)
+local EmitUtils = require(Interface.EmitUtils)
+local EffectOps = require(Interface.Modules.EffectOps)
+local EffectScaling = require(Interface.Modules.EffectScaling)
 
-function Editing.Create(scope, _session, _selection)
-    local Widget, Container = UiKit.CreateListWidget(
-        scope,
-        WIDGET_ID,
-        WIDGET_TITLE,
-        false,
-        WIDGET_WIDTH,
-        WIDGET_HEIGHT,
-        Enum.InitialDockState.Float
-    )
-
-    local ResizeMultiplierValue = scope:Value(1)
-    local MathPropertyText = scope:Value("Size")
-    local MathAmountValue = scope:Value(3)
-    local PreviewPathsEnabled = scope:Value(false)
-
-    local ResizeMultiplierSlider = scope:New(SliderInput, {
-        LayoutOrder = 2,
-        Size = UDim2.new(1, 0, 0, 58),
-        Title = "Multiplier",
-        Min = 0.5,
-        Max = 2,
-        Step = 0.1,
-        Value = ResizeMultiplierValue,
-        AllowOutOfRangeText = true,
-        Active = States.IsEmittable,
-    })
-
-    local ResizeApplyButton = UiKit.CreateActionButton(scope, 3, "Apply Resize", States.IsEmittable, function()
-        EffectOps.ApplyResizeMultiplier(ResizeMultiplierValue.Value, States.CurrentlySelected.Value)
-    end)
-
-    local MathAmountSlider = scope:New(SliderInput, {
-        LayoutOrder = 2,
-        Size = UDim2.new(1, 0, 0, 58),
-        Title = "Amount",
-        Min = -10,
-        Max = 10,
-        Step = 0.1,
-        Value = MathAmountValue,
-        AllowOutOfRangeText = true,
-        Active = States.IsEmittable,
-    })
-
-    local MathPropertyRow = UiKit.CreateRow(scope, 3)
-    UiKit.CreateLabel(scope, MathPropertyRow, "Property")
-    UiKit.CreateBoundTextBox(
-        scope,
-        MathPropertyRow,
-        MathPropertyText,
-        States.IsEmittable,
-        "Size",
-        UDim2.fromScale(0.35, 0),
-        UDim2.fromScale(0.65, 1),
-        {
-            FocusLost = function()
-                MathPropertyText.Value = PropertyMaps.NormalizeParticleProperty(MathPropertyText.Value)
-            end,
-        }
-    )
-
-    local function RunMathOperation(operation : string)
-        local Value = MathAmountValue.Value
-        local Property = PropertyMaps.NormalizeParticleProperty(MathPropertyText.Value)
-
-        EffectOps.ApplyMathOperation(Value, Property, operation, States.CurrentlySelected.Value)
-        MathPropertyText.Value = Property
-    end
-
-    local MathButtons = {}
-    for _, spec in MATH_OPERATIONS do
-        table.insert(MathButtons, UiKit.CreateActionButton(scope, spec.Order, spec.Text, States.IsEmittable, function()
-            RunMathOperation(spec.Operation)
-        end))
-    end
-
-    local PreviewPathsCheckboxRow = UiKit.CreateRow(scope, 4)
-    scope:New(Jian.Checkbox, {
-        Parent = PreviewPathsCheckboxRow,
-        Position = UDim2.fromOffset(0, 8),
-        Size = UDim2.new(1, 0, 0, 20),
-        Title = "Preview Paths",
-        Active = true,
-        Value = PreviewPathsEnabled,
-    })
-
-    scope:New(Jian.ListSection, {
-        Parent = Container,
+local function CreateTargetText(scope : any, selection : any, count : any, noun : string, emptyText : string) : TextLabel
+    return scope:Text({
         LayoutOrder = 1,
-        Text = "Resize",
-        Active = true,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Active = false,
 
-        [Seam.Children] = {
-            ResizeMultiplierSlider,
-            ResizeApplyButton,
-        },
+        Text = scope:Computed(function(use)
+            return if use(count) > 0 then `Applies to {selection.FormatCount(use(count), noun)}` else emptyText
+        end),
     })
-    scope:New(Jian.ListSection, {
-        Parent = Container,
-        LayoutOrder = 2,
-        Text = "Math Operations",
-        Active = true,
+end
 
-        [Seam.Children] = {
-            MathAmountSlider,
-            MathPropertyRow,
-            MathButtons[1],
-            MathButtons[2],
-            MathButtons[3],
-            MathButtons[4],
-        },
-    })
-    scope:New(Jian.ListSection, {
-        Parent = Container,
-        LayoutOrder = 3,
-        Text = "Preview paths",
-        Active = true,
+local function CreateMultiplierControls(scope : any, selection : any, layoutOrder : number, title : string, applyText : string, apply : (multiplier : number, instances : {Instance}) -> ()) : {any}
+    local Multiplier = scope:Value(1)
 
-        [Seam.Children] = {
-            PreviewPathsCheckboxRow,
-        },
-    })
+    return {
+        scope:Slider({
+            LayoutOrder = layoutOrder,
+            Title = title,
+            Min = 0.5,
+            Max = 2,
+            Step = 0.1,
+            Value = Multiplier,
+            AllowOutOfRangeText = true,
+            Active = selection.HasRawSelection,
+        }),
 
-    scope:OnChanged(PreviewPathsEnabled, function()
-        EmitUtils:SetPathPreviewEnabled(PreviewPathsEnabled.Value)
+        scope:TextButton({
+            LayoutOrder = layoutOrder + 1,
+            Size = UDim2.new(1, 0, 0, 35),
+            Text = applyText,
+            Active = selection.HasRawSelection,
+
+            [Seam.OnEvent "Activated"] = function()
+                apply(Multiplier:Get(), States.RawSelection:Get())
+            end,
+        }),
+    }
+end
+
+local function CreateScalePage(scope : any, selection : any) : {any}
+    return {
+        scope:Text({
+            LayoutOrder = 1,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Active = false,
+
+            Text = scope:Computed(function(use)
+                local Count = use(selection.RawSelectionCount)
+
+                return if Count > 0 then `Applies to {selection.FormatCount(Count, "selected instance")} and everything inside, including parts` else "Select an effect to scale."
+            end),
+        }),
+
+        CreateMultiplierControls(scope, selection, 2, "Size", "Apply Size", EffectScaling.ApplySize),
+        CreateMultiplierControls(scope, selection, 4, "Speed", "Apply Speed", EffectScaling.ApplySpeed),
+    }
+end
+
+local function CreateMathPage(scope : any, selection : any) : {any}
+    local Property = scope:Value("Size")
+    local Amount = scope:Value(3)
+    local Buttons = {}
+
+    for index, operation in MATH_OPERATIONS do
+        table.insert(Buttons, scope:TextButton({
+            LayoutOrder = index,
+            Size = UDim2.new(0.25, -6, 1, 0),
+            Text = operation,
+            Active = selection.HasParticleEmitterSelection,
+
+            [Seam.OnEvent "Activated"] = function()
+                EffectOps.ApplyMathOperation(Amount:Get(), Property:Get(), operation:lower(), States.CurrentlySelected:Get())
+            end,
+        }))
+    end
+
+    return {
+        CreateTargetText(scope, selection, selection.ParticleEmitterCount, "ParticleEmitter", "Select a ParticleEmitter to change."),
+
+        scope:PropertyRow({
+            LayoutOrder = 2,
+            Title = "Property",
+            Active = selection.HasParticleEmitterSelection,
+
+            [Seam.Children] = {
+                scope:Dropdown({
+                    Size = UDim2.fromScale(1, 1),
+                    Options = MATH_PROPERTIES,
+                    Value = Property,
+                    Active = selection.HasParticleEmitterSelection,
+                }),
+            },
+        }),
+
+        scope:Slider({
+            LayoutOrder = 3,
+            Title = "Amount",
+            Min = -10,
+            Max = 10,
+            Step = 0.1,
+            Value = Amount,
+            AllowOutOfRangeText = true,
+            Active = selection.HasParticleEmitterSelection,
+        }),
+
+        scope:Row({
+            LayoutOrder = 4,
+            [Seam.Children] = Buttons,
+        }),
+    }
+end
+
+local function CreatePathsPage(scope : any) : {any}
+    scope:OnChanged(States.IsPreviewingPaths, function()
+        EmitUtils:SetPathPreviewEnabled(States.IsPreviewingPaths:Get())
     end)
-    EmitUtils:SetPathPreviewEnabled(PreviewPathsEnabled.Value)
 
-    return Widget
+    -- Clears a preview that was saved with the place
+    EmitUtils:SetPathPreviewEnabled(false)
+
+    scope:AddObject(function()
+        EmitUtils:SetPathPreviewEnabled(false)
+    end)
+
+    return {
+        scope:SettingRow({
+            Title = "Preview particle paths",
+            Description = "Shows where particles from the selected emitters go.",
+            Value = States.IsPreviewingPaths,
+        }),
+    }
+end
+
+function Editing.Create(scope : any, selection : any) : DockWidgetPluginGui
+    return (scope:ListWidget({
+        WidgetId = "EffectDesignerSuiteEditing",
+        Title = "Effect Designer Suite — Editing",
+        InitialEnabled = false,
+        DefaultWidth = 320,
+        DefaultHeight = 480,
+        MinimumWidth = 320,
+        MinimumHeight = 320,
+
+        [Seam.Children] = {
+            scope:Tabs({
+                Tabs = {
+                    {
+                        Title = "Scale",
+                        Children = CreateScalePage(scope, selection),
+                    },
+                    {
+                        Title = "Math",
+                        Children = CreateMathPage(scope, selection),
+                    },
+                    {
+                        Title = "Paths",
+                        Children = CreatePathsPage(scope),
+                    },
+                },
+            }),
+        },
+    }))
 end
 
 return Editing

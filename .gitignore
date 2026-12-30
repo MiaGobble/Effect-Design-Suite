@@ -2,7 +2,10 @@
 /*.rbxlx.lock
 /*.rbxl.lock
 
-# Wally
-wally.lock
-Packages
+# Pesde
+roblox_packages
+pesde.lock
+
+# Rojo
+*.rbxm
 sourcemap.json

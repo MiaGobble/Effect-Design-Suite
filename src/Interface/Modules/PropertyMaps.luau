@@ -1,20 +1,6 @@
 local PropertyMaps = {}
 
 -- Constants
-PropertyMaps.PARTICLE_PROPERTIES = {
-    "Size",
-    "Color",
-    "Transparency",
-    "Speed",
-    "Acceleration",
-    "Lifetime",
-    "Rate",
-    "SpreadAngle",
-    "LightEmission",
-    "LightInfluence",
-    "Texture",
-}
-
 PropertyMaps.CONFIGURABLE_CLASSES = {
     ParticleEmitter = true,
     Beam = true,
@@ -22,44 +8,6 @@ PropertyMaps.CONFIGURABLE_CLASSES = {
     ModuleScript = true,
     StringValue = true,
     Trail = true,
-}
-
-PropertyMaps.COPY_PROPERTIES_BY_CLASS = {
-    ParticleEmitter = {
-        "Size",
-        "Color",
-        "Transparency",
-        "Speed",
-        "Acceleration",
-        "Lifetime",
-        "Rate",
-        "LightEmission",
-        "LightInfluence",
-        "Texture",
-    },
-    Beam = {
-        "Color",
-        "Transparency",
-        "Width0",
-        "Width1",
-        "Texture",
-        "TextureLength",
-        "TextureSpeed",
-        "Brightness",
-    },
-    Trail = {
-        "Color",
-        "Transparency",
-        "WidthScale",
-        "Texture",
-        "Brightness",
-    },
-    Attachment = {
-        "Position",
-        "Orientation",
-        "Axis",
-        "SecondaryAxis",
-    },
 }
 
 PropertyMaps.CURVE_PROPERTIES_BY_CLASS = {
@@ -70,7 +18,6 @@ PropertyMaps.CURVE_PROPERTIES_BY_CLASS = {
     },
     Beam = {
         "Transparency",
-        "WidthScale",
     },
     Trail = {
         "Transparency",
@@ -98,6 +45,7 @@ PropertyMaps.SKIP_INSPECTOR_PROPERTIES = {
     FlipbookIncompatiable = true,
     LocalTransparencyModifier = true,
     TextureContent = true,
+    DetailContent = true,
     AudioContent = true,
     BackParamA = true,
     BackParamB = true,
@@ -162,7 +110,6 @@ PropertyMaps.DISPLAY_PROPERTIES_BY_CLASS = {
         "Transparency",
         "Width0",
         "Width1",
-        "WidthScale",
         "Texture",
         "TextureLength",
         "TextureSpeed",
@@ -196,18 +143,6 @@ PropertyMaps.DISPLAY_PROPERTIES_BY_CLASS = {
 }
 
 -- Methods
-function PropertyMaps.NormalizeParticleProperty(propertyName : string)
-    local LowerName = propertyName:lower()
-
-    for _, property in PropertyMaps.PARTICLE_PROPERTIES do
-        if property:lower():sub(1, #LowerName) == LowerName then
-            return property
-        end
-    end
-
-    return propertyName
-end
-
 function PropertyMaps.IsConfigurableInstance(instance)
     if typeof(instance) ~= "Instance" then
         return false
@@ -396,6 +331,7 @@ function PropertyMaps.GetInspectorProperties(instance)
     local Success, Reflected = pcall(function()
         local ReflectionService = game:GetService("ReflectionService")
         local FilterSuccess, Filter = pcall(function()
+            -- selene: allow(undefined_variable)
             return {
                 Security = SecurityCapabilities.new(table.unpack(Enum.SecurityCapability:GetEnumItems())),
             }

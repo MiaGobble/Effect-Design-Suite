@@ -1,727 +1,620 @@
 local Presets = {}
 
--- Constants
-local WIDGET_ID = "EffectDesignerSuiteAssets"
-local WIDGET_TITLE = "Effect Designer Suite — Presets"
-local FLIPBOOK_GRID_SIZES = {
-    [8] = 8,
-    [4] = 4,
-    [2] = 2,
+-- Types
+type Asset = {
+    Type : string,
+    FlipbookType : number?,
+    TextureId : number | string,
+    CategoryIndex : number,
 }
-local FLIPBOOK_LAYOUTS = {
+
+-- Constants
+const GAP = 12
+const NAVIGATION_WIDTH = 148
+const PREVIEW_WIDTH = 240
+const HINT_HEIGHT = 30
+const PRESETS_HINT = "Insert creates a ParticleEmitter. Replace applies to selected ParticleEmitters, Beams, and Trails."
+const SAVED_EFFECTS_HINT = "Save keeps a copy of the selected effect. Insert adds it to any place you open on this computer."
+const CARD_HEIGHT = 76
+const MINIMUM_CARD_WIDTH = 180
+const CARD_GAP = 10
+const SCROLL_BAR_SPACE = 13 -- Keeps content clear of the scroll bar
+const CARDS_PER_FRAME = 60
+const LOAD_DELAY = 0.1 -- Lets the loading overlay show before the catalog blocks the thread
+
+const FLIPBOOK_LAYOUTS = {
     [8] = Enum.ParticleFlipbookLayout.Grid8x8,
     [4] = Enum.ParticleFlipbookLayout.Grid4x4,
     [2] = Enum.ParticleFlipbookLayout.Grid2x2,
 }
-local REPLACE_CLASSES = {
+
+const REPLACE_CLASSES = {
     ParticleEmitter = true,
     Beam = true,
     Trail = true,
 }
 
 -- Services
-local SelectionService = game:GetService("Selection")
-local RunService = game:GetService("RunService")
-local ContentProvider = game:GetService("ContentProvider")
+const SelectionService = game:GetService("Selection")
+const ContentProvider = game:GetService("ContentProvider")
 
 -- Imports
 local Interface = script.Parent.Parent
 local Bin = Interface.Parent
-local Packages = Bin:FindFirstChild("Packages")
-local Objects = Bin:FindFirstChild("Objects")
-local Seam = require(Packages:FindFirstChild("Seam"))
-local Jian = require(Packages:FindFirstChild("Jian"))
-local States = require(Objects:FindFirstChild("States"))
-local AssetUtils = require(Interface:FindFirstChild("AssetUtils"))
-local Modules = Interface:FindFirstChild("Modules")
-local UiKit = require(Modules:FindFirstChild("UiKit"))
-local ChangeHistory = require(Modules:FindFirstChild("ChangeHistory"))
+local Modules = Interface.Modules
+local States = require(Bin.Objects.States)
+local Jian = require(Bin.Packages.Jian)
+local Seam = require(Bin.Packages.Seam)
+local AssetUtils = require(Interface.AssetUtils)
+local ChangeHistory = require(Modules.ChangeHistory)
+local Library = require(Modules.Library)
+local LibrarySection = require(Modules.LibrarySection)
+local SavedEffects = require(Modules.SavedEffects)
 
-local function GetFlipbookGridSize(flipbookType : number?)
-    return FLIPBOOK_GRID_SIZES[flipbookType] or 1
+local function GetTexture(asset : Asset) : string
+    return `rbxassetid://{asset.TextureId}`
 end
 
-local function GetParticleFlipbookLayout(flipbookType : number?)
-    return FLIPBOOK_LAYOUTS[flipbookType] or Enum.ParticleFlipbookLayout.None
+local function GetGridSize(asset : Asset) : number
+    return if FLIPBOOK_LAYOUTS[asset.FlipbookType] then asset.FlipbookType :: number else 1
 end
 
-local function GetFlipbookTypeLabel(flipbookType : number?)
-    local GridSize = GetFlipbookGridSize(flipbookType)
-
-    if GridSize <= 1 then
-        return "Static"
-    end
-
-    return string.format("%dx%d flipbook", GridSize, GridSize)
+local function GetTitle(asset : Asset) : string
+    return string.format("%s %03d", asset.Type, asset.CategoryIndex)
 end
 
-local ASSET_APPLIERS = {
-    ParticleEmitter = function(object, texture, asset)
-        object.Texture = texture
-        object.FlipbookLayout = GetParticleFlipbookLayout(asset.FlipbookType)
+local function GetTypeLabel(asset : Asset) : string
+    local GridSize = GetGridSize(asset)
+
+    return if GridSize > 1 then `{GridSize}x{GridSize} flipbook` else "Static"
+end
+
+local function ApplyAsset(asset : Asset, object : any)
+    object.Texture = GetTexture(asset)
+
+    if object:IsA("ParticleEmitter") then
+        object.FlipbookLayout = FLIPBOOK_LAYOUTS[asset.FlipbookType] or Enum.ParticleFlipbookLayout.None
         object.FlipbookMode = Enum.ParticleFlipbookMode.Loop
+        object.FlipbookFramerate = NumberRange.new(if GetGridSize(asset) > 1 then 24 else 1)
+    end
+end
 
-        if GetFlipbookGridSize(asset.FlipbookType) > 1 then
-            object.FlipbookFramerate = NumberRange.new(24)
-        else
-            object.FlipbookFramerate = NumberRange.new(1)
+local function InsertAsset(asset : Asset)
+    ChangeHistory.Record("Insert Asset Preset", function()
+        local Selected = States.RawSelection:Get()[1]
+        local Target = if REPLACE_CLASSES[Selected.ClassName] then Selected.Parent else Selected
+
+        local NewEmitter = Instance.new("ParticleEmitter")
+        NewEmitter.Name = `{asset.Type}Preset`
+        NewEmitter.Size = NumberSequence.new(1)
+        NewEmitter.Rate = 1
+        NewEmitter.Lifetime = NumberRange.new(2)
+        ApplyAsset(asset, NewEmitter)
+        NewEmitter.Parent = Target
+
+        SelectionService:Set({NewEmitter})
+    end)
+end
+
+local function ReplaceAssets(asset : Asset)
+    ChangeHistory.Record("Replace Asset Preset", function()
+        for _, selection in {States.CurrentlySelected:Get(), States.RawSelection:Get()} do
+            for _, instance in selection do
+                if REPLACE_CLASSES[instance.ClassName] then
+                    ApplyAsset(asset, instance)
+                end
+            end
         end
-    end,
-    Beam = function(object, texture)
-        object.Texture = texture
-    end,
-    Trail = function(object, texture)
-        object.Texture = texture
-    end,
-}
-
-local function ApplyAssetToTextureObject(asset, object : Instance)
-    local Texture = UiKit.FormatTextureId(asset.TextureId)
-    local Applier = ASSET_APPLIERS[object.ClassName]
-    if Applier then
-        Applier(object, Texture, asset)
-    end
+    end)
 end
 
-local function ResolveParticleInsertParent(selectionTarget : Instance?)
-    if not selectionTarget then
-        return nil
-    end
+-- Shows the first frame of a flipbook, or all of them one after another when isAnimated is true
+local function CreatePreview(scope : any, asset : Asset, isLoaded : any, isAnimated : boolean, properties : {[any] : any}) : Frame
+    local GridSize = GetGridSize(asset)
+    local StartTime = os.clock()
 
-    if REPLACE_CLASSES[selectionTarget.ClassName] then
-        return selectionTarget.Parent
-    end
-
-    return selectionTarget
-end
-
-function Presets.Create(scope, _session, selection)
-    local PendingPreviewLoads = {}
-    local PreviewEntries = {}
-    local SelectedAsset = scope:Value(nil)
-    local SelectedAssetCategory = scope:Value(nil)
-    local DefaultSelectedAsset = nil
-    local AssetCatalog = nil
-    local IsAssetBrowserInitialized = false
-    local AssetGridInstances = {}
-
-    local Widget = scope:New(Jian.Widget, {
-        WidgetId = WIDGET_ID,
-        Title = WIDGET_TITLE,
-        InitialDockState = Enum.InitialDockState.Float,
-        InitialEnabled = false,
-        OverridePreviousState = false,
-        DefaultWidth = 760,
-        DefaultHeight = 560,
-        MinimumWidth = 480,
-        MinimumHeight = 320,
-    }) :: DockWidgetPluginGui
-    Widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-    scope:New(Jian.Background, {
-        Parent = Widget,
-    })
-
-    local AssetRoot = scope:New("Frame", {
-        Parent = Widget,
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-
-        [Seam.Children] = {
-            scope:New("UIPadding", {
-                PaddingTop = UDim.new(0, 16),
-                PaddingBottom = UDim.new(0, 16),
-                PaddingLeft = UDim.new(0, 16),
-                PaddingRight = UDim.new(0, 16),
-            }),
-        },
-    })
-
-    scope:New(Jian.Text, {
-        Parent = AssetRoot,
-        Position = UDim2.fromOffset(0, 0),
-        Size = UDim2.new(1, 0, 0, 22),
-        AutomaticSize = Enum.AutomaticSize.None,
-        Text = "Insert creates a ParticleEmitter. Replace applies to selected ParticleEmitters, Beams, and Trails.",
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Active = false,
-    })
-
-    local AssetNavigation = scope:New("ScrollingFrame", {
-        Parent = AssetRoot,
-        Position = UDim2.fromOffset(0, 36),
-        Size = UDim2.new(0, 152, 1, -36),
-        BackgroundColor3 = Color3.fromRGB(32, 32, 32),
+    local Frame = scope:New("Frame", {
+        BackgroundColor3 = Jian.Styles.TrackColor,
         BorderSizePixel = 0,
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        CanvasSize = UDim2.fromScale(0, 0),
-        ScrollBarThickness = 6,
+        ClipsDescendants = true,
 
         [Seam.Children] = {
-            scope:New("UICorner", {
-                CornerRadius = UDim.new(0, 8),
+            scope:Text({
+                Size = UDim2.fromScale(1, 1),
+                AutomaticSize = Enum.AutomaticSize.None,
+                Text = "Loading",
+                TextSize = 12,
+                Active = false,
+                Visible = scope:Not(isLoaded),
             }),
-            scope:New("UIStroke", {
-                Color = Color3.fromRGB(56, 56, 56),
-                Thickness = 1,
-            }),
-            scope:New("UIPadding", {
-                PaddingTop = UDim.new(0, 10),
-                PaddingBottom = UDim.new(0, 10),
-                PaddingLeft = UDim.new(0, 10),
-                PaddingRight = UDim.new(0, 10),
-            }),
-            scope:New("UIListLayout", {
-                Padding = UDim.new(0, 8),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-            }),
-        },
-    })
 
-    local AssetGridFrame = scope:New("ScrollingFrame", {
-        Parent = AssetRoot,
-        Position = UDim2.fromOffset(168, 36),
-        Size = UDim2.new(1, -504, 1, -36),
-        BackgroundColor3 = Color3.fromRGB(32, 32, 32),
-        BorderSizePixel = 0,
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        CanvasSize = UDim2.fromScale(0, 0),
-        ScrollBarThickness = 6,
-
-        [Seam.Children] = {
-            scope:New("UICorner", {
-                CornerRadius = UDim.new(0, 8),
-            }),
-            scope:New("UIStroke", {
-                Color = Color3.fromRGB(56, 56, 56),
-                Thickness = 1,
-            }),
-            scope:New("UIPadding", {
-                PaddingTop = UDim.new(0, 12),
-                PaddingBottom = UDim.new(0, 12),
-                PaddingLeft = UDim.new(0, 12),
-                PaddingRight = UDim.new(0, 12),
-            }),
-            scope:New("UIGridLayout", {
-                CellSize = UDim2.fromOffset(188, 76),
-                CellPadding = UDim2.fromOffset(10, 10),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-            }),
-        },
-    })
-
-    local AssetGridEmptyText = scope:New(Jian.Text, {
-        Parent = AssetGridFrame,
-        Text = scope:Computed(function(use)
-            if use(SelectedAssetCategory) then
-                return ""
-            end
-
-            return "Select a category"
-        end),
-        Size = UDim2.new(1, -24, 0, 24),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Active = false,
-    })
-
-    local AssetPreviewPane = scope:New("Frame", {
-        Parent = AssetRoot,
-        Position = UDim2.new(1, -320, 0, 36),
-        Size = UDim2.new(0, 320, 1, -36),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundColor3 = Color3.fromRGB(36, 36, 36),
-        BorderSizePixel = 0,
-
-        [Seam.Children] = {
-            scope:New("UICorner", {
-                CornerRadius = UDim.new(0, 8),
-            }),
-            scope:New("UIStroke", {
-                Color = Color3.fromRGB(56, 56, 56),
-                Thickness = 1,
-            }),
-            scope:New("UIPadding", {
-                PaddingTop = UDim.new(0, 12),
-                PaddingBottom = UDim.new(0, 12),
-                PaddingLeft = UDim.new(0, 12),
-                PaddingRight = UDim.new(0, 12),
-            }),
-        },
-    })
-
-    scope:New(Jian.Text, {
-        Parent = AssetPreviewPane,
-        LayoutOrder = 1,
-        Text = scope:Computed(function(use)
-            local Asset = use(SelectedAsset)
-
-            if not Asset then
-                return "Select an asset preset"
-            end
-
-            return string.format("%s %03d", Asset.Type, Asset.CategoryIndex)
-        end),
-        Size = UDim2.new(1, 0, 0, 22),
-        Position = UDim2.fromOffset(0, 0),
-        AutomaticSize = Enum.AutomaticSize.None,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextSize = 16,
-    })
-
-    local PreviewFrameHost = scope:New("Frame", {
-        Parent = AssetPreviewPane,
-        LayoutOrder = 2,
-        Position = UDim2.fromOffset(0, 34),
-        Size = UDim2.new(1, 0, 0, 184),
-        BackgroundTransparency = 1,
-    })
-
-    local function CreatePreviewFrame(previewEntries, asset, layoutOrder : number, animate : boolean?, size : UDim2?)
-        local PreviewWindow = scope:New("Frame", {
-            LayoutOrder = layoutOrder,
-            Size = size or UDim2.fromOffset(88, 88),
-            BackgroundColor3 = Color3.fromRGB(28, 28, 28),
-            BorderSizePixel = 0,
-            ClipsDescendants = true,
-
-            [Seam.Children] = {
-                scope:New("UICorner", {
-                    CornerRadius = UDim.new(0, 6),
-                }),
-                scope:New("UIStroke", {
-                    Color = Color3.fromRGB(52, 52, 52),
-                    Thickness = 1,
-                }),
-            },
-        })
-
-        local GridSize = GetFlipbookGridSize(asset.FlipbookType)
-        local ImageParent = PreviewWindow
-
-        if GridSize > 1 then
-            ImageParent = scope:New("Frame", {
-                Parent = PreviewWindow,
+            scope:New("Frame", {
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Position = UDim2.fromScale(0.5, 0.5),
                 Size = UDim2.fromScale(1, 1),
                 BackgroundTransparency = 1,
                 ClipsDescendants = true,
+                Visible = isLoaded,
 
                 [Seam.Children] = {
-                    scope:New("UIAspectRatioConstraint", {
-                        AspectRatio = 1,
-                        AspectType = Enum.AspectType.FitWithinMaxSize,
+                    scope:New("UIAspectRatioConstraint", {}),
+
+                    scope:New("ImageLabel", {
+                        Size = UDim2.fromScale(GridSize, GridSize),
+                        BackgroundTransparency = 1,
+                        Image = GetTexture(asset),
+                        ScaleType = if GridSize > 1 then Enum.ScaleType.Stretch else Enum.ScaleType.Fit,
+
+                        Position = if isAnimated and GridSize > 1 then scope:Rendered(function()
+                            local FrameIndex = math.floor((os.clock() - StartTime) * if GridSize == 8 then 20 else 12) % GridSize ^ 2
+
+                            return UDim2.fromScale(-(FrameIndex % GridSize), -(FrameIndex // GridSize))
+                        end) else nil,
                     }),
                 },
-            })
-        end
-
-        local ContentId = UiKit.FormatTextureId(asset.TextureId)
-        local PreviewImage = scope:New("ImageLabel", {
-            Parent = ImageParent,
-            BackgroundTransparency = 1,
-            Image = ContentId,
-            ImageTransparency = 1,
-            ScaleType = if GridSize > 1 then Enum.ScaleType.Stretch else Enum.ScaleType.Fit,
-            Size = UDim2.fromScale(GridSize, GridSize),
-        })
-
-        local LoadingIndicator = scope:New("TextLabel", {
-            Parent = PreviewWindow,
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Size = UDim2.fromScale(1, 1),
-            Text = "Loading",
-            TextColor3 = Color3.fromRGB(168, 168, 168),
-            TextSize = 12,
-            Font = Enum.Font.Gotham,
-            TextXAlignment = Enum.TextXAlignment.Center,
-            TextYAlignment = Enum.TextYAlignment.Center,
-            ZIndex = 3,
-        })
-
-        local PreviewEntry = nil
-
-        if animate == true and GridSize > 1 then
-            PreviewEntry = {
-                Image = PreviewImage,
-                GridSize = GridSize,
-                TotalFrames = GridSize * GridSize,
-                StartedAt = os.clock(),
-                FramesPerSecond = GridSize == 8 and 20 or 12,
-            }
-            table.insert(previewEntries, PreviewEntry)
-        end
-
-        table.insert(PendingPreviewLoads, {
-            Image = PreviewImage,
-            Indicator = LoadingIndicator,
-            PreviewEntry = PreviewEntry,
-            ContentId = ContentId,
-            Preloaded = false,
-        })
-
-        local PendingEntry = PendingPreviewLoads[#PendingPreviewLoads]
-
-        task.defer(function()
-            pcall(function()
-                ContentProvider:PreloadAsync({PendingEntry.ContentId})
-            end)
-            PendingEntry.Preloaded = true
-        end)
-
-        return PreviewWindow
-    end
-
-    local function CreateAssetCard(previewEntries, asset, layoutOrder : number, isSelected, selectCallback)
-        local Card = scope:New("Frame", {
-            LayoutOrder = layoutOrder,
-            Size = UDim2.fromOffset(188, 76),
-            BackgroundColor3 = scope:Computed(function(use)
-                if use(isSelected) then
-                    return Color3.fromRGB(53, 53, 53)
-                end
-
-                return Color3.fromRGB(40, 40, 40)
-            end),
-            BorderSizePixel = 0,
-
-            [Seam.Children] = {
-                scope:New("UICorner", {
-                    CornerRadius = UDim.new(0, 8),
-                }),
-                scope:New("UIStroke", {
-                    Color = Color3.fromRGB(56, 56, 56),
-                    Thickness = 1,
-                }),
-                scope:New("UIPadding", {
-                    PaddingTop = UDim.new(0, 8),
-                    PaddingBottom = UDim.new(0, 8),
-                    PaddingLeft = UDim.new(0, 8),
-                    PaddingRight = UDim.new(0, 8),
-                }),
-            },
-        })
-
-        CreatePreviewFrame(previewEntries, asset, 1, false, UDim2.fromOffset(56, 56)).Parent = Card
-
-        scope:New(Jian.Text, {
-            Parent = Card,
-            LayoutOrder = 2,
-            Position = UDim2.fromOffset(68, 8),
-            Size = UDim2.new(1, -76, 0, 18),
-            AutomaticSize = Enum.AutomaticSize.None,
-            Text = string.format("%s %03d", asset.Type, asset.CategoryIndex),
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextSize = 14,
-        })
-
-        scope:New(Jian.Text, {
-            Parent = Card,
-            LayoutOrder = 3,
-            Position = UDim2.fromOffset(68, 30),
-            Size = UDim2.new(1, -76, 0, 16),
-            AutomaticSize = Enum.AutomaticSize.None,
-            Text = GetFlipbookTypeLabel(asset.FlipbookType),
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextSize = 11,
-            Active = false,
-        })
-
-        scope:New("TextButton", {
-            Parent = Card,
-            BackgroundTransparency = 1,
-            AutoButtonColor = false,
-            Text = "",
-            Size = UDim2.fromScale(1, 1),
-            [Seam.OnEvent("Activated")] = function()
-                selectCallback(asset)
-            end,
-        })
-
-        return Card
-    end
-
-    local RefreshSelectedAssetPreview
-
-    local function ClearAssetGrid()
-        for _, instance in AssetGridInstances do
-            instance:Destroy()
-        end
-
-        table.clear(AssetGridInstances)
-    end
-
-    local function RefreshAssetGrid()
-        ClearAssetGrid()
-        AssetGridFrame.CanvasPosition = Vector2.zero
-
-        local Category = SelectedAssetCategory.Value
-
-        if not Category or not AssetCatalog then
-            AssetGridEmptyText.Visible = true
-            return
-        end
-
-        AssetGridEmptyText.Visible = false
-
-        for assetOrder, asset in ipairs(AssetCatalog.AssetsByCategory[Category] or {}) do
-            local Card = CreateAssetCard(
-                PreviewEntries,
-                asset,
-                assetOrder,
-                scope:Computed(function(use)
-                    return use(SelectedAsset) == asset
-                end),
-                function(newAsset)
-                    SelectedAsset.Value = newAsset
-                    RefreshSelectedAssetPreview()
-                end
-            )
-
-            Card.Parent = AssetGridFrame
-            table.insert(AssetGridInstances, Card)
-        end
-    end
-
-    function RefreshSelectedAssetPreview()
-        for _, child in PreviewFrameHost:GetChildren() do
-            child:Destroy()
-        end
-
-        table.clear(PreviewEntries)
-
-        local Asset = SelectedAsset.Value
-
-        if not Asset then
-            return
-        end
-
-        CreatePreviewFrame(PreviewEntries, Asset, 1, true, UDim2.new(1, 0, 0, 184)).Parent = PreviewFrameHost
-    end
-
-    scope:New(Jian.Text, {
-        Parent = AssetPreviewPane,
-        LayoutOrder = 3,
-        Position = UDim2.fromOffset(0, 226),
-        Size = UDim2.new(1, 0, 0, 18),
-        AutomaticSize = Enum.AutomaticSize.None,
-        Text = scope:Computed(function(use)
-            local Asset = use(SelectedAsset)
-
-            if not Asset then
-                return "Texture: -"
-            end
-
-            return string.format("Texture: %s", tostring(Asset.TextureId))
-        end),
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextSize = 12,
-        Active = false,
+            }),
+        },
     })
 
-    scope:New(Jian.Text, {
-        Parent = AssetPreviewPane,
-        LayoutOrder = 4,
-        Position = UDim2.fromOffset(0, 248),
-        Size = UDim2.new(1, 0, 0, 18),
-        AutomaticSize = Enum.AutomaticSize.None,
-        Text = scope:Computed(function(use)
-            local Asset = use(SelectedAsset)
+    return Seam.New(Frame, properties)
+end
 
-            if not Asset then
-                return "Type: -"
-            end
-
-            return "Type: " .. GetFlipbookTypeLabel(Asset.FlipbookType)
-        end),
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextSize = 12,
-        Active = false,
+local function CreateSelectionBar(scope : any, isSelected : any, properties : {[string] : any}) : Frame
+    local Bar = scope:New("Frame", {
+        BackgroundColor3 = Jian.Styles.AccentColor,
+        BorderSizePixel = 0,
+        Visible = isSelected,
     })
 
-    local PRESET_ACTIONS = {
-        {
-            Position = UDim2.fromOffset(0, 280),
-            Text = "Insert",
-            IsActive = function(use)
-                return use(SelectedAsset) ~= nil and use(selection.HasRawSelection)
-            end,
-            Run = function(asset)
-                ChangeHistory.Record("Insert Asset Preset", function()
-                    local Target = ResolveParticleInsertParent(States.RawSelection.Value[1])
-                    if not Target then
-                        return
-                    end
+    return Seam.New(Bar, properties)
+end
 
-                    local NewEmitter = Instance.new("ParticleEmitter")
-                    NewEmitter.Name = string.format("%sPreset", asset.Type)
-                    NewEmitter.Size = NumberSequence.new(1)
-                    NewEmitter.Rate = 1
-                    NewEmitter.Lifetime = NumberRange.new(2, 2)
-                    NewEmitter.Enabled = true
-                    ApplyAssetToTextureObject(asset, NewEmitter)
+-- Cards stretch to fill the row, so there is no empty strip next to the scroll bar
+local function GetCardSize(gridWidth : number) : UDim2
+    local RowWidth = gridWidth - SCROLL_BAR_SPACE
+    local ColumnCount = math.max((RowWidth + CARD_GAP) // (MINIMUM_CARD_WIDTH + CARD_GAP), 1)
+    local Width = (RowWidth - CARD_GAP * (ColumnCount - 1)) // ColumnCount
 
-                    local Success = pcall(function()
-                        NewEmitter.Parent = Target
-                    end)
+    return UDim2.fromOffset(math.max(Width, 0), CARD_HEIGHT)
+end
 
-                    if not Success then
-                        NewEmitter:Destroy()
-                        return
-                    end
+local function CreateScrollPadding(scope : any) : UIPadding
+    return scope:New("UIPadding", {
+        PaddingRight = UDim.new(0, SCROLL_BAR_SPACE),
+    })
+end
 
-                    SelectionService:Set({NewEmitter})
-                end)
-            end,
+local function MatchesSearch(asset : Asset, searchText : string) : boolean
+    return (`{GetTitle(asset)} {asset.TextureId} {GetTypeLabel(asset)}`):lower():find(searchText:lower(), 1, true) ~= nil
+end
+
+local function CreateAssetCard(scope : any, browser : any, asset : Asset, layoutOrder : number) : TextButton
+    return scope:TextButton({
+        LayoutOrder = layoutOrder,
+        Text = "",
+
+        Visible = scope:Computed(function(use)
+            return MatchesSearch(asset, use(browser.SearchText))
+        end),
+
+        [Seam.OnEvent "Activated"] = function()
+            browser.SelectedAsset:Set(asset)
+        end,
+
+        [Seam.Children] = {
+            CreatePreview(scope, asset, browser.LoadedTextures[GetTexture(asset)], false, {
+                Position = UDim2.fromOffset(10, 10),
+                Size = UDim2.fromOffset(56, 56),
+            }),
+
+            scope:Text({
+                Position = UDim2.fromOffset(76, 18),
+                Size = UDim2.new(1, -84, 0, 18),
+                AutomaticSize = Enum.AutomaticSize.None,
+                Text = GetTitle(asset),
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            }),
+
+            scope:Text({
+                Position = UDim2.fromOffset(76, 40),
+                Size = UDim2.new(1, -84, 0, 16),
+                AutomaticSize = Enum.AutomaticSize.None,
+                Text = GetTypeLabel(asset),
+                TextSize = 12,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
+            }),
+
+            CreateSelectionBar(scope, scope:Computed(function(use)
+                return use(browser.SelectedAsset) == asset
+            end), {
+                AnchorPoint = Vector2.new(0, 1),
+                Position = UDim2.fromScale(0, 1),
+                Size = UDim2.new(1, 0, 0, 2),
+            }),
         },
-        {
-            Position = UDim2.fromOffset(0, 320),
-            Text = "Replace",
-            IsActive = function(use)
-                return use(SelectedAsset) ~= nil and use(selection.HasReplaceTargets)
-            end,
-            Run = function(asset)
-                ChangeHistory.Record("Replace Asset Preset", function()
-                    local Targets = {}
-                    local Seen = {}
+    })
+end
 
-                    local function Collect(instances)
-                        for _, instance in instances do
-                            if REPLACE_CLASSES[instance.ClassName] and not Seen[instance] then
-                                Seen[instance] = true
-                                table.insert(Targets, instance)
-                            end
-                        end
-                    end
+-- Large categories have over a thousand cards, which would freeze Studio if they were made at once
+local function CreateAssetCards(scope : any, browser : any, assets : {Asset})
+    scope:AddObject(task.spawn(function()
+        for index, asset in assets do
+            CreateAssetCard(scope, browser, asset, index).Parent = browser.Grid
 
-                    Collect(States.CurrentlySelected.Value)
-                    Collect(States.RawSelection.Value)
-
-                    for _, instance in Targets do
-                        ApplyAssetToTextureObject(asset, instance)
-                    end
-                end)
-            end,
-        },
-    }
-
-    for _, action in PRESET_ACTIONS do
-        scope:New(Jian.TextButton, {
-            Parent = AssetPreviewPane,
-            Position = action.Position,
-            Size = UDim2.new(1, 0, 0, 32),
-            Text = action.Text,
-            Active = scope:Computed(action.IsActive),
-            [Seam.OnEvent("Activated")] = function()
-                local Asset = SelectedAsset.Value
-                if not Asset then
-                    return
-                end
-
-                action.Run(Asset)
-            end,
-        })
-    end
-
-    local function EnsureAssetBrowserInitialized()
-        if IsAssetBrowserInitialized then
-            return
-        end
-
-        AssetCatalog = AssetUtils:GetAssetCatalog()
-
-        if AssetCatalog.Categories[1] and AssetCatalog.AssetsByCategory[AssetCatalog.Categories[1]] then
-            SelectedAssetCategory.Value = AssetCatalog.Categories[1]
-            DefaultSelectedAsset = AssetCatalog.AssetsByCategory[AssetCatalog.Categories[1]][1]
-        end
-
-        for categoryOrder, category in ipairs(AssetCatalog.Categories) do
-            scope:New(Jian.TextButton, {
-                Parent = AssetNavigation,
-                LayoutOrder = categoryOrder,
-                Size = UDim2.new(1, 0, 0, 30),
-                Text = string.format("%s (%d)", category, #(AssetCatalog.AssetsByCategory[category] or {})),
-                Active = true,
-                [Seam.OnEvent("Activated")] = function()
-                    SelectedAssetCategory.Value = category
-
-                    if not SelectedAsset.Value or SelectedAsset.Value.Type ~= category then
-                        SelectedAsset.Value = (AssetCatalog.AssetsByCategory[category] or {})[1]
-                        RefreshSelectedAssetPreview()
-                    end
-
-                    RefreshAssetGrid()
-                end,
-            })
-        end
-
-        RefreshAssetGrid()
-        IsAssetBrowserInitialized = true
-    end
-
-    local function IsPreviewContentReady(entry)
-        if entry.Preloaded or entry.Image.IsLoaded then
-            return true
-        end
-
-        local Success, Status = pcall(function()
-            return ContentProvider:GetAssetFetchStatus(entry.ContentId)
-        end)
-
-        return Success and (Status == Enum.AssetFetchStatus.Success or Status == Enum.AssetFetchStatus.Failure)
-    end
-
-    scope:AddObject(RunService.RenderStepped:Connect(function()
-        if not Widget.Enabled then
-            return
-        end
-
-        for index = #PendingPreviewLoads, 1, -1 do
-            local Entry = PendingPreviewLoads[index]
-
-            if Entry.Image.Parent == nil then
-                table.remove(PendingPreviewLoads, index)
-            elseif IsPreviewContentReady(Entry) then
-                Entry.Indicator.Visible = false
-                Entry.Image.ImageTransparency = 0
-
-                if Entry.PreviewEntry then
-                    Entry.PreviewEntry.StartedAt = os.clock()
-                end
-
-                table.remove(PendingPreviewLoads, index)
+            if index % CARDS_PER_FRAME == 0 then
+                task.wait()
             end
-        end
-
-        local Now = os.clock()
-
-        for _, preview in PreviewEntries do
-            if preview.Image.ImageTransparency ~= 0 then
-                continue
-            end
-
-            local FrameIndex = math.floor((Now - preview.StartedAt) * preview.FramesPerSecond) % preview.TotalFrames
-            local Column = FrameIndex % preview.GridSize
-            local Row = math.floor(FrameIndex / preview.GridSize)
-
-            preview.Image.Position = UDim2.fromScale(-Column, -Row)
         end
     end))
+end
 
-    scope:OnChanged(Widget, function(property)
-        if property ~= "Enabled" or not Widget.Enabled then
-            return
+local function LoadTextures(scope : any, browser : any)
+    local LoadedTextures = browser.LoadedTextures
+    local Textures = {}
+    local LoadedCount = 0
+
+    for texture in LoadedTextures do
+        table.insert(Textures, texture)
+    end
+
+    browser.LoadProgress:Set(0)
+
+    scope:AddObject(task.spawn(function()
+        ContentProvider:PreloadAsync(Textures, function(texture)
+            -- Another category can be open by the time this one loads
+            if browser.LoadedTextures ~= LoadedTextures then
+                return
+            end
+
+            LoadedCount += 1
+            LoadedTextures[texture]:Set(true)
+            browser.LoadProgress:Set(LoadedCount / #Textures)
+        end)
+    end))
+end
+
+local function ShowCategory(scope : any, browser : any, category : string)
+    local Assets = browser.Catalog.AssetsByCategory[category]
+    local LoadedTextures = {}
+
+    if browser.CategoryScope then
+        browser.CategoryScope:Destroy()
+    end
+
+    local CategoryScope = scope:InnerScope()
+
+    for _, asset in Assets do
+        local Texture = GetTexture(asset)
+        LoadedTextures[Texture] = LoadedTextures[Texture] or CategoryScope:Value(false)
+    end
+
+    browser.CategoryScope = CategoryScope
+    browser.LoadedTextures = LoadedTextures
+    browser.PreviewScope = nil
+    browser.Category:Set(category)
+    browser.SelectedAsset:Set(Assets[1])
+    browser.Grid.CanvasPosition = Vector2.zero
+
+    CreateAssetCards(CategoryScope, browser, Assets)
+    LoadTextures(CategoryScope, browser)
+end
+
+local function ShowPreview(browser : any, host : Frame)
+    local Asset = browser.SelectedAsset:Get()
+
+    if browser.PreviewScope then
+        browser.PreviewScope:Destroy()
+    end
+
+    browser.PreviewScope = browser.CategoryScope:InnerScope()
+
+    CreatePreview(browser.PreviewScope, Asset, browser.LoadedTextures[GetTexture(Asset)], true, {
+        Parent = host,
+        Size = UDim2.fromScale(1, 1),
+    })
+end
+
+local function HasSearchResults(browser : any, category : string?, searchText : string) : boolean
+    if category == nil then
+        return true
+    end
+
+    for _, asset in browser.Catalog.AssetsByCategory[category] do
+        if MatchesSearch(asset, searchText) then
+            return true
         end
+    end
 
-        EnsureAssetBrowserInitialized()
+    return false
+end
 
-        if not SelectedAsset.Value and DefaultSelectedAsset then
-            SelectedAsset.Value = DefaultSelectedAsset
-            RefreshSelectedAssetPreview()
+local function CreateNavigationButton(scope : any, layoutOrder : number, text : any, isSelected : any, onActivated : () -> ()) : TextButton
+    return scope:TextButton({
+        LayoutOrder = layoutOrder,
+        Size = UDim2.new(1, 0, 0, 30),
+        Text = text,
+
+        [Seam.OnEvent "Activated"] = onActivated,
+
+        [Seam.Children] = {
+            CreateSelectionBar(scope, isSelected, {
+                Size = UDim2.new(0, 3, 1, 0),
+            }),
+        },
+    })
+end
+
+local function LoadCatalog(scope : any, browser : any)
+    browser.Catalog = AssetUtils:GetAssetCatalog()
+
+    for index, category in browser.Catalog.Categories do
+        local Text = `{category} ({#browser.Catalog.AssetsByCategory[category]})`
+
+        local IsSelected = scope:Computed(function(use)
+            return use(browser.Category) == category and not use(browser.IsShowingSaved)
+        end)
+
+        CreateNavigationButton(scope, index, Text, IsSelected, function()
+            browser.IsShowingSaved:Set(false)
+
+            if browser.Category:Get() ~= category then
+                ShowCategory(scope, browser, category)
+            end
+        end).Parent = browser.Navigation
+    end
+
+    ShowCategory(scope, browser, browser.Catalog.Categories[1])
+    browser.IsLoading:Set(false)
+end
+
+local function LoadWhenOpened(scope : any, browser : any, widget : DockWidgetPluginGui)
+    if widget.Enabled and not browser.HasStartedLoading then
+        browser.HasStartedLoading = true
+        scope:AddObject(task.delay(LOAD_DELAY, LoadCatalog, scope, browser))
+    end
+end
+
+local function CreateActionButton(scope : any, browser : any, layoutOrder : number, text : string, canRun : any, callback : (asset : Asset) -> ()) : TextButton
+    return scope:TextButton({
+        LayoutOrder = layoutOrder,
+        Size = UDim2.new(1, 0, 0, 32),
+        Text = text,
+
+        Active = scope:Computed(function(use)
+            return use(browser.SelectedAsset) ~= nil and use(canRun)
+        end),
+
+        [Seam.OnEvent "Activated"] = function()
+            callback(browser.SelectedAsset:Get())
+        end,
+    })
+end
+
+local function CreatePreviewCard(scope : any, browser : any, selection : any) : Frame
+    local PreviewHost = scope:New("Frame", {
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 184),
+        BackgroundTransparency = 1,
+    })
+
+    scope:OnChanged(browser.SelectedAsset, function()
+        ShowPreview(browser, PreviewHost)
+    end)
+
+    return scope:Card({
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, HINT_HEIGHT),
+        Size = UDim2.fromOffset(PREVIEW_WIDTH, 0),
+        Visible = scope:Not(browser.IsShowingSaved),
+
+        [Seam.Children] = {
+            scope:Text({
+                LayoutOrder = 1,
+                TextSize = 16,
+                TextXAlignment = Enum.TextXAlignment.Left,
+
+                Text = scope:Computed(function(use)
+                    local Asset = use(browser.SelectedAsset)
+
+                    return if Asset then GetTitle(Asset) else "Select an asset preset"
+                end),
+            }),
+
+            PreviewHost,
+
+            scope:Text({
+                LayoutOrder = 3,
+                TextSize = 12,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
+
+                Text = scope:Computed(function(use)
+                    local Asset = use(browser.SelectedAsset)
+
+                    return if Asset then `Texture: {Asset.TextureId}\nType: {GetTypeLabel(Asset)}` else "Texture: -\nType: -"
+                end),
+            }),
+
+            CreateActionButton(scope, browser, 4, "Insert", selection.HasRawSelection, InsertAsset),
+            CreateActionButton(scope, browser, 5, "Replace", selection.HasTexturedSelection, ReplaceAssets),
+        },
+    })
+end
+
+local function CreateSavedEffectsPage(scope : any, browser : any, selection : any) : ScrollingFrame
+    return scope:ScrollingList({
+        Position = UDim2.fromOffset(NAVIGATION_WIDTH + GAP, HINT_HEIGHT),
+        Size = UDim2.new(1, -NAVIGATION_WIDTH - GAP, 1, -HINT_HEIGHT),
+        Visible = browser.IsShowingSaved,
+
+        [Seam.OnEvent "MouseEnter"] = Library.Refresh,
+
+        [Seam.Children] = {
+            CreateScrollPadding(scope),
+
+            LibrarySection.CreateList(scope, {
+                Kind = "Effect",
+                CanSave = selection.HasEditableSelection,
+                Read = SavedEffects.Read,
+                Use = SavedEffects.Insert,
+
+                GetDefaultName = function()
+                    return States.RawSelection:Get()[1].Name
+                end,
+
+                CreateButton = function(buttonScope, _, properties)
+                    properties.Text = "Insert"
+
+                    return buttonScope:TextButton(properties)
+                end,
+            }),
+        },
+    })
+end
+
+function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
+    local GridSize = scope:Value(Vector2.zero)
+
+    local Browser = {
+        Catalog = nil,
+        HasStartedLoading = false,
+        Category = scope:Value(nil),
+        CategoryScope = nil,
+        PreviewScope = nil,
+        SelectedAsset = scope:Value(nil),
+        SearchText = scope:Value(""),
+        LoadedTextures = {},
+        LoadProgress = scope:Value(0),
+        IsLoading = scope:Value(true),
+        IsShowingSaved = scope:Value(false),
+
+        Navigation = scope:ScrollingList({
+            Position = UDim2.fromOffset(0, HINT_HEIGHT),
+            Size = UDim2.new(0, NAVIGATION_WIDTH, 1, -HINT_HEIGHT),
+            [Seam.Children] = CreateScrollPadding(scope),
+        }),
+
+        Grid = scope:New("ScrollingFrame", {
+            Position = UDim2.fromOffset(0, 48),
+            Size = UDim2.new(1, 0, 1, -48),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.fromScale(0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 5,
+            ScrollBarImageColor3 = Jian.Styles.ScrollBarColor,
+
+            [Seam.FollowProperty "AbsoluteSize"] = GridSize,
+
+            [Seam.Children] = {
+                scope:New("UIGridLayout", {
+                    CellPadding = UDim2.fromOffset(CARD_GAP, CARD_GAP),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+
+                    CellSize = scope:Computed(function(use)
+                        return GetCardSize(use(GridSize).X)
+                    end),
+                }),
+
+                CreateScrollPadding(scope),
+            },
+        }),
+    }
+
+    CreateNavigationButton(scope, 0, "Saved Effects", Browser.IsShowingSaved, function()
+        Browser.IsShowingSaved:Set(true)
+    end).Parent = Browser.Navigation
+
+    local Widget = scope:Widget({
+        WidgetId = "EffectDesignerSuiteAssets",
+        Title = "Effect Designer Suite — Presets",
+        InitialEnabled = false,
+        DefaultWidth = 860,
+        DefaultHeight = 560,
+        MinimumWidth = 650,
+        MinimumHeight = 400,
+    })
+
+    scope:Background({
+        Parent = Widget,
+    })
+
+    scope:New("Frame", {
+        Parent = Widget,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+
+        [Seam.Children] = {
+            scope:Padding({}),
+
+            scope:Text({
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Active = false,
+
+                Text = scope:Computed(function(use)
+                    return if use(Browser.IsShowingSaved) then SAVED_EFFECTS_HINT else PRESETS_HINT
+                end),
+            }),
+
+            Browser.Navigation,
+
+            scope:New("Frame", {
+                Position = UDim2.fromOffset(NAVIGATION_WIDTH + GAP, HINT_HEIGHT),
+                Size = UDim2.new(1, -NAVIGATION_WIDTH - PREVIEW_WIDTH - GAP * 2, 1, -HINT_HEIGHT),
+                BackgroundTransparency = 1,
+                Visible = scope:Not(Browser.IsShowingSaved),
+
+                [Seam.Children] = {
+                    scope:SearchBox({
+                        Value = Browser.SearchText,
+                        PlaceholderText = "Search this category",
+                    }),
+
+                    scope:ProgressBar({
+                        Position = UDim2.fromOffset(0, 36),
+                        Size = UDim2.new(1, 0, 0, 4),
+                        Value = Browser.LoadProgress,
+
+                        Visible = scope:Computed(function(use)
+                            return use(Browser.LoadProgress) < 1
+                        end),
+                    }),
+
+                    Browser.Grid,
+
+                    scope:Text({
+                        Position = UDim2.fromOffset(0, 60),
+                        Text = "No presets match your search",
+                        Active = false,
+
+                        Visible = scope:Computed(function(use)
+                            return not HasSearchResults(Browser, use(Browser.Category), use(Browser.SearchText))
+                        end),
+                    }),
+                },
+            }),
+
+            CreatePreviewCard(scope, Browser, selection),
+            CreateSavedEffectsPage(scope, Browser, selection),
+        },
+    })
+
+    scope:LoadingOverlay({
+        Parent = Widget,
+        Text = "Loading presets...",
+        Visible = Browser.IsLoading,
+    })
+
+    scope:OnChanged(Widget, function(property : string)
+        if property == "Enabled" then
+            LoadWhenOpened(scope, Browser, Widget)
         end
     end)
+
+    LoadWhenOpened(scope, Browser, Widget)
 
     return Widget
 end

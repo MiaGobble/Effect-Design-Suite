@@ -1,18 +1,10 @@
 {
-  "name": "Effect-Design-Suite",
+  "name": "Effect Designer Suite",
   "tree": {
-    "$className": "DataModel",
+    "$path": "src",
 
-    "ServerStorage": {
-      "EffectDesignerSuite": {
-        "$className": "Folder",
-        "$path": "src",
-
-        "Packages": {
-          "$className": "Folder",
-          "$path": "Packages"
-        }
-      }
+    "Packages": {
+      "$path": "roblox_packages"
     }
   }
 }

@@ -103,9 +103,9 @@ local function ProcessState(stateId : string, stateValue : any)
 
         if typeof(UnprocessedValue) == "table" then
             local NewValue = DeepCopyTableAsStated(UnprocessedValue)
-            States[stateId].Value = NewValue
+            States[stateId]:Set(NewValue)
         else
-            States[stateId].Value = UnprocessedValue
+            States[stateId]:Set(UnprocessedValue)
         end
     end
 

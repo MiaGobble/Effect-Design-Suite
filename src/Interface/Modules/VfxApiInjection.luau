@@ -4,26 +4,22 @@ local VfxApiInjection = {}
 local CLIENT_SCRIPT_NAME = "EDSSharedPlayEffect.client"
 local SERVER_SCRIPT_NAME = "EDSSharedPlayEffect.server"
 local CONTAINER_NAME = "EffectDesignerSuite"
-local SHARED_PACKAGE_NAMES = { "Seam", "Oklab" }
+local PACKAGES_FOLDER_NAME = "Packages"
+local PESDE_FOLDER_NAME = ".pesde"
+local SHARED_PACKAGE_NAMES = {"Seam", "Oklab"}
 
-local CLIENT_SCRIPT_SOURCE = [[
+local SCRIPT_SOURCE = [[
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SharedFolder = ReplicatedStorage:WaitForChild("EffectDesignerSuite")
-local PlayEffect = require(SharedFolder:WaitForChild("PlayEffect"))
+local PlayEffectModule = SharedFolder:WaitForChild("PlayEffect")
+local PlayEffect = require(PlayEffectModule)
 
 shared.PlayEffect = function(target)
     return PlayEffect(target)
 end
-]]
 
-local SERVER_SCRIPT_SOURCE = [[
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local SharedFolder = ReplicatedStorage:WaitForChild("EffectDesignerSuite")
-local PlayEffect = require(SharedFolder:WaitForChild("PlayEffect"))
-
-shared.PlayEffect = function(target)
-    return PlayEffect(target)
-end
+shared.StopEffect = require(PlayEffectModule:WaitForChild("StopEffect"))
+shared.PlayPooledEffect = require(PlayEffectModule:WaitForChild("PlayPooledEffect"))
 ]]
 
 -- Imports
@@ -45,7 +41,34 @@ local function ReplaceChild(container : Instance, name : string, template : Inst
     return Clone
 end
 
-function VfxApiInjection.EnsureSharedModules(binFolder : Instance)
+-- Pesde packages link to a sibling .pesde folder, so both are copied. Only what plays at runtime is included, which leaves out Jian.
+-- Older versions put Seam 1 directly in the container. It stays there, because part animations made back then still use it.
+local function EnsureSharedPackages(container : Instance, packages : any)
+    if container:FindFirstChild(PACKAGES_FOLDER_NAME) then
+        return
+    end
+
+    local SharedPackages = Instance.new("Folder")
+    SharedPackages.Name = PACKAGES_FOLDER_NAME
+
+    local SharedSources = Instance.new("Folder")
+    SharedSources.Name = PESDE_FOLDER_NAME
+    SharedSources.Parent = SharedPackages
+
+    for _, packageName in SHARED_PACKAGE_NAMES do
+        packages[packageName]:Clone().Parent = SharedPackages
+
+        for _, source in packages[PESDE_FOLDER_NAME]:GetChildren() do
+            if source.Name:match("[^+]+$") == packageName:lower() then
+                source:Clone().Parent = SharedSources
+            end
+        end
+    end
+
+    SharedPackages.Parent = container
+end
+
+function VfxApiInjection.EnsureSharedModules(binFolder : any)
     local ReplicatedStorage = game:GetService("ReplicatedStorage")
     local PlaybackModules = binFolder:FindFirstChild("PlaybackModules")
     if not PlaybackModules then
@@ -62,24 +85,15 @@ function VfxApiInjection.EnsureSharedModules(binFolder : Instance)
     ReplaceChild(Container, "PlayEffect", PlaybackModules:FindFirstChild("PlayEffect"))
     ReplaceChild(Container, "PartAnimation", PlaybackModules:FindFirstChild("PartAnimation"))
 
-    local Packages = binFolder:FindFirstChild("Packages")
-    if Packages then
-        local Index = Packages:FindFirstChild("_Index")
-        if Index and not Container:FindFirstChild("_Index") then
-            Index:Clone().Parent = Container
-        end
-
-        for _, packageName in SHARED_PACKAGE_NAMES do
-            if not Container:FindFirstChild(packageName) then
-                local Source = Packages:FindFirstChild(packageName)
-                if Source then
-                    Source:Clone().Parent = Container
-                end
-            end
-        end
-    end
+    EnsureSharedPackages(Container, binFolder[PACKAGES_FOLDER_NAME])
 
     return Container
+end
+
+function VfxApiInjection.IsEnabled() : boolean
+    local StarterPlayerScripts = game:GetService("StarterPlayer").StarterPlayerScripts
+
+    return StarterPlayerScripts:FindFirstChild(CLIENT_SCRIPT_NAME) ~= nil and game:GetService("ServerScriptService"):FindFirstChild(SERVER_SCRIPT_NAME) ~= nil
 end
 
 function VfxApiInjection.Enable(binFolder : Instance)
@@ -92,7 +106,7 @@ function VfxApiInjection.Enable(binFolder : Instance)
     if not SharedClientScript then
         SharedClientScript = Instance.new("LocalScript")
         SharedClientScript.Name = CLIENT_SCRIPT_NAME
-        SharedClientScript.Source = CLIENT_SCRIPT_SOURCE
+        SharedClientScript.Source = SCRIPT_SOURCE
         SharedClientScript.Parent = StarterPlayer.StarterPlayerScripts
     end
 
@@ -100,7 +114,7 @@ function VfxApiInjection.Enable(binFolder : Instance)
     if not SharedServerScript then
         SharedServerScript = Instance.new("Script")
         SharedServerScript.Name = SERVER_SCRIPT_NAME
-        SharedServerScript.Source = SERVER_SCRIPT_SOURCE
+        SharedServerScript.Source = SCRIPT_SOURCE
         SharedServerScript.Parent = ServerScriptService
     end
 

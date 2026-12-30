@@ -22,6 +22,7 @@ local ORIGINAL_SIZE = "EffectDesignerOriginalSize"
 local ORIGINAL_TRANSPARENCY = "EffectDesignerOriginalTransparency"
 local ORIGINAL_COLOR = "EffectDesignerOriginalColor"
 local SHARED_FOLDER_NAME = "EffectDesignerSuite"
+local PACKAGES_FOLDER_NAME = "Packages"
 local PACKAGE_SEARCH_DEPTH = 8
 local CURVE_SAMPLE_BUDGET = 90
 local SCOPE_REGISTRY_NAME = "EDSPartAnimationScopes"
@@ -36,8 +37,9 @@ Effect.Lifetime = DEFAULT_LIFETIME
 
 local function FindPackage(name : string)
     local Shared = ReplicatedStorage:FindFirstChild(SHARED_FOLDER_NAME)
-    if Shared then
-        local Module = Shared:FindFirstChild(name)
+    local SharedPackages = Shared and Shared:FindFirstChild(PACKAGES_FOLDER_NAME)
+    if SharedPackages then
+        local Module = SharedPackages:FindFirstChild(name)
         if Module then
             return require(Module)
         end
@@ -55,7 +57,7 @@ local function FindPackage(name : string)
             return require(Direct)
         end
 
-        local Packages = Current:FindFirstChild("Packages")
+        local Packages = Current:FindFirstChild(PACKAGES_FOLDER_NAME)
         if Packages then
             local Packaged = Packages:FindFirstChild(name)
             if Packaged then
@@ -125,8 +127,8 @@ local function Cubic(a, b, c, d, t)
     return a * U * U * U + 3 * b * U * U * t + 3 * c * U * t * t + d * t * t * t
 end
 
-local function SampleCurve(curve, time : number)
-    local Sorted = table.clone(curve.Points)
+local function CreateSamples(points)
+    local Sorted = table.clone(points)
     table.sort(Sorted, function(left, right)
         return (left.Time or 0) < (right.Time or 0)
     end)
@@ -155,6 +157,21 @@ local function SampleCurve(curve, time : number)
         return left.Time < right.Time
     end)
 
+    return Samples
+end
+
+-- Samples are created once per play, because SampleCurve runs on every update
+local function LoadCurve(parent : Instance, property : string)
+    local Curve = ReadCurve(parent, property)
+    if Curve then
+        Curve.Samples = CreateSamples(Curve.Points)
+    end
+
+    return Curve
+end
+
+local function SampleCurve(curve, time : number)
+    local Samples = curve.Samples
     local ClampedTime = math.clamp(time, 0, 1)
     local Normalized = 0
 
@@ -183,21 +200,16 @@ local function PointToOklab(point)
 end
 
 local function SampleColor(points, time : number, oklab)
-    local Sorted = table.clone(points)
-    table.sort(Sorted, function(left, right)
-        return left.Time < right.Time
-    end)
-
     local ClampedTime = math.clamp(time, 0, 1)
     local OklabValue
 
-    if #Sorted == 1 or ClampedTime <= Sorted[1].Time then
-        OklabValue = PointToOklab(Sorted[1])
+    if #points == 1 or ClampedTime <= points[1].Time then
+        OklabValue = PointToOklab(points[1])
     else
-        OklabValue = PointToOklab(Sorted[#Sorted])
-        for index = 1, #Sorted - 1 do
-            local Start = Sorted[index]
-            local Finish = Sorted[index + 1]
+        OklabValue = PointToOklab(points[#points])
+        for index = 1, #points - 1 do
+            local Start = points[index]
+            local Finish = points[index + 1]
             if ClampedTime <= Finish.Time then
                 local Duration = Finish.Time - Start.Time
                 local Alpha = if Duration <= 0 then 0 else (ClampedTime - Start.Time) / Duration
@@ -232,8 +244,8 @@ function Effect.Callback(parent : Instance)
         return
     end
 
-    local TransparencyCurve = ReadCurve(parent, "Transparency")
-    local ScaleCurve = ReadCurve(parent, "Scale")
+    local TransparencyCurve = LoadCurve(parent, "Transparency")
+    local ScaleCurve = LoadCurve(parent, "Scale")
     local ColorPoints = DecodeJson(parent:GetAttribute(COLOR_ATTRIBUTE))
     if typeof(ColorPoints) ~= "table" or #ColorPoints < 2 then
         ColorPoints = nil
@@ -250,6 +262,12 @@ function Effect.Callback(parent : Instance)
             warn(`Effect Designer Suite could not find Oklab, so part color animation was skipped. {debug.traceback()}`)
             ColorPoints = nil
         end
+    end
+
+    if ColorPoints then
+        table.sort(ColorPoints, function(left, right)
+            return left.Time < right.Time
+        end)
     end
 
     local Lifetime = Effect.GetLifetime(parent)
@@ -282,11 +300,11 @@ function Effect.Callback(parent : Instance)
 
     ApplyAlpha(0)
     Scope:AddObject(Seam.OnChanged(AnimatedAlpha, function()
-        ApplyAlpha(AnimatedAlpha.Value)
+        ApplyAlpha(AnimatedAlpha:Get())
     end))
 
     GetScopeRegistry()[parent] = Scope
-    AlphaTarget.Value = 1
+    AlphaTarget:Set(1)
 end
 
 function Effect.Cleanup(parent : Instance)
