@@ -10,12 +10,15 @@ type Asset = {
 
 -- Constants
 const GAP = 12
-const NAVIGATION_WIDTH = 140
+const NAVIGATION_WIDTH = 148
 const PREVIEW_WIDTH = 240
 const HINT_HEIGHT = 30
 const PRESETS_HINT = "Insert creates a ParticleEmitter. Replace applies to selected ParticleEmitters, Beams, and Trails."
 const SAVED_EFFECTS_HINT = "Save keeps a copy of the selected effect. Insert adds it to any place you open on this computer."
-const CARD_SIZE = Vector2.new(188, 76)
+const CARD_HEIGHT = 76
+const MINIMUM_CARD_WIDTH = 180
+const CARD_GAP = 10
+const SCROLL_BAR_SPACE = 13 -- Keeps content clear of the scroll bar
 const CARDS_PER_FRAME = 60
 const LOAD_DELAY = 0.1 -- Lets the loading overlay show before the catalog blocks the thread
 
@@ -164,6 +167,21 @@ local function CreateSelectionBar(scope : any, isSelected : any, properties : {[
     })
 
     return Seam.New(Bar, properties)
+end
+
+-- Cards stretch to fill the row, so there is no empty strip next to the scroll bar
+local function GetCardSize(gridWidth : number) : UDim2
+    local RowWidth = gridWidth - SCROLL_BAR_SPACE
+    local ColumnCount = math.max((RowWidth + CARD_GAP) // (MINIMUM_CARD_WIDTH + CARD_GAP), 1)
+    local Width = (RowWidth - CARD_GAP * (ColumnCount - 1)) // ColumnCount
+
+    return UDim2.fromOffset(math.max(Width, 0), CARD_HEIGHT)
+end
+
+local function CreateScrollPadding(scope : any) : UIPadding
+    return scope:New("UIPadding", {
+        PaddingRight = UDim.new(0, SCROLL_BAR_SPACE),
+    })
 end
 
 local function MatchesSearch(asset : Asset, searchText : string) : boolean
@@ -433,26 +451,32 @@ local function CreateSavedEffectsPage(scope : any, browser : any, selection : an
 
         [Seam.OnEvent "MouseEnter"] = Library.Refresh,
 
-        [Seam.Children] = LibrarySection.CreateList(scope, {
-            Kind = "Effect",
-            CanSave = selection.HasEditableSelection,
-            Read = SavedEffects.Read,
-            Use = SavedEffects.Insert,
+        [Seam.Children] = {
+            CreateScrollPadding(scope),
 
-            GetDefaultName = function()
-                return States.RawSelection:Get()[1].Name
-            end,
+            LibrarySection.CreateList(scope, {
+                Kind = "Effect",
+                CanSave = selection.HasEditableSelection,
+                Read = SavedEffects.Read,
+                Use = SavedEffects.Insert,
 
-            CreateButton = function(buttonScope, _, properties)
-                properties.Text = "Insert"
+                GetDefaultName = function()
+                    return States.RawSelection:Get()[1].Name
+                end,
 
-                return buttonScope:TextButton(properties)
-            end,
-        }),
+                CreateButton = function(buttonScope, _, properties)
+                    properties.Text = "Insert"
+
+                    return buttonScope:TextButton(properties)
+                end,
+            }),
+        },
     })
 end
 
 function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
+    local GridSize = scope:Value(Vector2.zero)
+
     local Browser = {
         Catalog = nil,
         HasStartedLoading = false,
@@ -469,6 +493,7 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
         Navigation = scope:ScrollingList({
             Position = UDim2.fromOffset(0, HINT_HEIGHT),
             Size = UDim2.new(0, NAVIGATION_WIDTH, 1, -HINT_HEIGHT),
+            [Seam.Children] = CreateScrollPadding(scope),
         }),
 
         Grid = scope:New("ScrollingFrame", {
@@ -481,17 +506,19 @@ function Presets.Create(scope : any, selection : any) : DockWidgetPluginGui
             ScrollBarThickness = 5,
             ScrollBarImageColor3 = Jian.Styles.ScrollBarColor,
 
+            [Seam.FollowProperty "AbsoluteSize"] = GridSize,
+
             [Seam.Children] = {
                 scope:New("UIGridLayout", {
-                    CellSize = UDim2.fromOffset(CARD_SIZE.X, CARD_SIZE.Y),
-                    CellPadding = UDim2.fromOffset(10, 10),
+                    CellPadding = UDim2.fromOffset(CARD_GAP, CARD_GAP),
                     SortOrder = Enum.SortOrder.LayoutOrder,
+
+                    CellSize = scope:Computed(function(use)
+                        return GetCardSize(use(GridSize).X)
+                    end),
                 }),
 
-                scope:New("UIPadding", {
-                    PaddingTop = UDim.new(0, 1),
-                    PaddingLeft = UDim.new(0, 1),
-                }),
+                CreateScrollPadding(scope),
             },
         }),
     }

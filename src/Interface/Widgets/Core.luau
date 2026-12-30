@@ -173,9 +173,9 @@ function Core.Create(scope : any, session : any, selection : any, tools : {[stri
         Title = "Effect Designer Suite — Core",
         InitialDockState = Enum.InitialDockState.Left,
         InitialEnabled = true,
-        DefaultWidth = 320,
+        DefaultWidth = 380,
         DefaultHeight = 480,
-        MinimumWidth = 320,
+        MinimumWidth = 360,
         MinimumHeight = 320,
 
         [Seam.Children] = {

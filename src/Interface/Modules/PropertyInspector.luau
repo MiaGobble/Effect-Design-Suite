@@ -9,17 +9,19 @@ type RowInfo = {
     Title : string,
     LayoutOrder : number,
     SearchText : any,
-}
-
-type Editor = {
-    Object : GuiObject,
-    IsStacked : boolean?,
+    HoveredTitle : any,
 }
 
 -- Constants
-const TITLE_SCALE = 0.42
-const BUTTONS_WIDTH = 56
-const EDITOR_SIZE = UDim2.new(1, -BUTTONS_WIDTH, 1, 0)
+const ROW_HEIGHT = 32
+const EDITOR_HEIGHT = 26
+const EDITOR_SIZE = UDim2.new(1, 0, 0, EDITOR_HEIGHT)
+const TITLE_SCALE = 0.38
+const TITLE_GAP = 22 -- Leaves space for the drag handle of a number
+const BUTTONS_WIDTH = 50
+const BUTTON_SIZE = UDim2.fromOffset(20, 20)
+const DRAG_HANDLE_WIDTH = 17
+const TEXT_PADDING = 10
 const DRAG_HANDLE = "↔"
 const ROTATION_TOLERANCE = 1e-4
 const COPY_IMAGE = "rbxassetid://103287906385313"
@@ -140,111 +142,96 @@ local function BindSequence(row : RowInfo, read : () -> any) : any
     return State
 end
 
-local function CreateColorSequenceEditor(row : RowInfo) : Editor
-    return {
-        Object = row.Scope:SequencePreview({
-            Size = EDITOR_SIZE,
+local function CreateColorSequenceEditor(row : RowInfo) : GuiObject
+    return row.Scope:SequencePreview({
+        Size = EDITOR_SIZE,
 
-            Value = BindSequence(row, function()
-                if SelectionQueries.HasColorSequence(row.Instance) then
-                    return row.Instance.Color
-                end
+        Value = BindSequence(row, function()
+            if SelectionQueries.HasColorSequence(row.Instance) then
+                return row.Instance.Color
+            end
 
-                return Jian.ColorPoints.ToColorSequence(EditorSession.ReadColorPoints(row.Instance))
-            end),
+            return Jian.ColorPoints.ToColorSequence(EditorSession.ReadColorPoints(row.Instance))
+        end),
 
-            [Seam.OnEvent "Activated"] = row.Session.OpenColorSequenceEditor,
-        }),
-    }
+        [Seam.OnEvent "Activated"] = row.Session.OpenColorSequenceEditor,
+    })
 end
 
-local function CreateCurveEditor(row : RowInfo) : Editor
-    return {
-        Object = row.Scope:SequencePreview({
-            Size = EDITOR_SIZE,
+local function CreateCurveEditor(row : RowInfo) : GuiObject
+    return row.Scope:SequencePreview({
+        Size = EDITOR_SIZE,
 
-            Value = BindSequence(row, function()
-                local Value = ReadProperty(row.Instance, row.Property)
+        Value = BindSequence(row, function()
+            local Value = ReadProperty(row.Instance, row.Property)
 
-                if typeof(Value) == "NumberSequence" then
-                    return Value
-                end
+            if typeof(Value) == "NumberSequence" then
+                return Value
+            end
 
-                return Jian.CurvePoints.ToNumberSequence(EditorSession.ReadCurve(row.Instance, row.Property))
-            end),
+            return Jian.CurvePoints.ToNumberSequence(EditorSession.ReadCurve(row.Instance, row.Property))
+        end),
 
-            [Seam.OnEvent "Activated"] = function()
-                row.Session.OpenCurveEditor(row.Property)
-            end,
-        }),
-    }
+        [Seam.OnEvent "Activated"] = function()
+            row.Session.OpenCurveEditor(row.Property)
+        end,
+    })
 end
 
-local function CreateNumberEditor(row : RowInfo) : Editor
-    return {
-        Object = row.Scope:NumberInput({
-            Size = EDITOR_SIZE,
-            Title = DRAG_HANDLE,
-            Value = BindValue(row),
-        }),
-    }
+local function CreateNumberEditor(row : RowInfo) : GuiObject
+    return row.Scope:NumberInput({
+        -- The handle hangs over the left edge, so the box lines up with the other editors
+        Size = EDITOR_SIZE + UDim2.fromOffset(DRAG_HANDLE_WIDTH, 0),
+        Title = DRAG_HANDLE,
+        Value = BindValue(row),
+    })
 end
 
-local function CreateVectorEditor(row : RowInfo) : Editor
-    return {
-        IsStacked = true,
-
-        Object = row.Scope:VectorInput({
-            Size = UDim2.new(1, 0, 0, 30),
-            Value = BindValue(row),
-        }),
-    }
+local function CreateVectorEditor(row : RowInfo) : GuiObject
+    return row.Scope:VectorInput({
+        Size = EDITOR_SIZE,
+        Value = BindValue(row),
+    })
 end
 
-local function CreateBooleanEditor(row : RowInfo) : Editor
-    return {
-        Object = row.Scope:Checkbox({
-            Size = UDim2.new(1, -BUTTONS_WIDTH, 0, 20),
-            Value = BindValue(row),
-        }),
-    }
+local function CreateBooleanEditor(row : RowInfo) : GuiObject
+    return row.Scope:Checkbox({
+        Size = UDim2.new(1, 0, 0, 20),
+        Value = BindValue(row),
+    })
 end
 
-local function CreateEnumEditor(row : RowInfo, value : EnumItem) : Editor
-    return {
-        Object = row.Scope:Dropdown({
-            Size = EDITOR_SIZE,
-            Options = PropertyValues.GetEnumItemNames(value),
+local function CreateEnumEditor(row : RowInfo, value : EnumItem) : GuiObject
+    return row.Scope:Dropdown({
+        Size = EDITOR_SIZE,
+        Options = PropertyValues.GetEnumItemNames(value),
 
-            Value = BindProperty(row, function()
-                return ReadProperty(row.Instance, row.Property).Name
-            end, function(name)
-                EditProperty(row.Title, row.Property, function()
-                    return value.EnumType[name]
-                end)
-            end),
-        }),
-    }
+        Value = BindProperty(row, function()
+            return ReadProperty(row.Instance, row.Property).Name
+        end, function(name)
+            EditProperty(row.Title, row.Property, function()
+                return value.EnumType[name]
+            end)
+        end),
+    })
 end
 
-local function CreateInstanceEditor(row : RowInfo) : Editor
+local function CreateInstanceEditor(row : RowInfo) : GuiObject
     local IsPicking = row.Scope:Value(false)
 
     row.Scope:OnChanged(IsPicking, function()
         States.IsPickingInstance:Set(IsPicking:Get())
     end)
 
-    return {
-        Object = row.Scope:InstancePicker({
-            Size = EDITOR_SIZE,
-            Value = BindValue(row),
-            ClassName = PropertyMaps.GetInstancePropertyClass(row.Instance, row.Property),
-            IsPicking = IsPicking,
-        }),
-    }
+    return row.Scope:InstancePicker({
+        Size = EDITOR_SIZE,
+        Value = BindValue(row),
+        ClassName = PropertyMaps.GetInstancePropertyClass(row.Instance, row.Property),
+        IsPicking = IsPicking,
+    })
 end
 
-local function CreateTextEditor(row : RowInfo) : Editor
+local function CreateTextEditor(row : RowInfo) : GuiObject
     local IsFocused = false
 
     local Text = BindProperty(row, function(shownText)
@@ -260,29 +247,35 @@ local function CreateTextEditor(row : RowInfo) : Editor
         end
     end)
 
-    return {
-        Object = row.Scope:TextBox({
-            Size = EDITOR_SIZE,
-            Value = Text,
-            PlaceholderText = row.Property,
-            ClearTextOnFocus = false,
-            ClipsDescendants = true,
-            TextTruncate = Enum.TextTruncate.AtEnd,
+    return row.Scope:TextBox({
+        Size = EDITOR_SIZE,
+        Value = Text,
+        PlaceholderText = row.Property,
+        ClearTextOnFocus = false,
+        ClipsDescendants = true,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = Enum.TextXAlignment.Left,
 
-            [Seam.OnEvent "Focused"] = function()
-                IsFocused = true
-            end,
+        [Seam.OnEvent "Focused"] = function()
+            IsFocused = true
+        end,
 
-            [Seam.OnEvent "FocusLost"] = function()
-                local TypedText = Text:Get()
+        [Seam.OnEvent "FocusLost"] = function()
+            local TypedText = Text:Get()
 
-                -- The state already holds the typed text, so it goes back to the old text first to count as a change
-                IsFocused = false
-                Text:Set(PropertyValues.Format(ReadProperty(row.Instance, row.Property)))
-                Text:Set(TypedText)
-            end,
-        }),
-    }
+            -- The state already holds the typed text, so it goes back to the old text first to count as a change
+            IsFocused = false
+            Text:Set(PropertyValues.Format(ReadProperty(row.Instance, row.Property)))
+            Text:Set(TypedText)
+        end,
+
+        [Seam.Children] = {
+            row.Scope:New("UIPadding", {
+                PaddingLeft = UDim.new(0, TEXT_PADDING),
+                PaddingRight = UDim.new(0, TEXT_PADDING),
+            }),
+        },
+    })
 end
 
 local VALUE_EDITORS = {
@@ -294,7 +287,7 @@ local VALUE_EDITORS = {
     EnumItem = CreateEnumEditor,
 }
 
-local function GetEditorCreator(instance : Instance, property : string, value : any) : (row : RowInfo, value : any) -> Editor
+local function GetEditorCreator(instance : Instance, property : string, value : any) : (row : RowInfo, value : any) -> GuiObject
     if typeof(value) == "ColorSequence" or PropertyMaps.IsColorSequenceProperty(instance, property) then
         return CreateColorSequenceEditor
     end
@@ -332,22 +325,24 @@ local function CanPasteVector(copiedValue : any) : boolean
     return typeof(copiedValue) == "Vector3" or typeof(copiedValue) == "CFrame"
 end
 
-local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, canPaste : (value : any) -> boolean, paste : (value : any) -> ()) : Frame
+local function CreateClipboardButtons(row : RowInfo, copy : () -> any, canPaste : (value : any) -> boolean, paste : (value : any) -> ()) : Frame
     local Scope = row.Scope
 
-    local Header = Scope:PropertyRow({
-        LayoutOrder = 1,
-        Title = row.Title,
-        TitleScale = if editor.IsStacked then 0.7 else TITLE_SCALE,
+    return Scope:Row({
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, BUTTONS_WIDTH, 1, 0),
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 4),
+
+        Visible = Scope:Computed(function(use)
+            return use(row.HoveredTitle) == row.Title
+        end),
 
         [Seam.Children] = {
-            if editor.IsStacked then Scope:New("Frame", {
-                Size = EDITOR_SIZE,
-                BackgroundTransparency = 1,
-            }) else editor.Object,
-
             Scope:IconButton({
                 LayoutOrder = 1,
+                Size = BUTTON_SIZE,
                 Image = COPY_IMAGE,
                 Tooltip = "Copy",
 
@@ -358,6 +353,7 @@ local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, canPa
 
             Scope:IconButton({
                 LayoutOrder = 2,
+                Size = BUTTON_SIZE,
                 Image = PASTE_IMAGE,
                 Tooltip = "Paste",
 
@@ -371,28 +367,55 @@ local function CreateRow(row : RowInfo, editor : Editor, copy : () -> any, canPa
             }),
         },
     })
+end
 
-    if editor.IsStacked then
-        editor.Object.LayoutOrder = 2
-    end
+local function CreateRow(row : RowInfo, editor : GuiObject, clipboardButtons : Frame) : Frame
+    local Scope = row.Scope
+
+    editor.AnchorPoint = Vector2.new(1, 0.5)
+    editor.Position = UDim2.fromScale(1, 0.5)
 
     return Scope:New("Frame", {
         LayoutOrder = row.LayoutOrder,
-        Size = UDim2.fromScale(1, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
+        Size = UDim2.new(1, 0, 0, ROW_HEIGHT),
         BackgroundTransparency = 1,
 
         Visible = Scope:Computed(function(use)
             return MatchesSearch(row.Title, use(row.SearchText))
         end),
 
+        [Seam.OnEvent "MouseEnter"] = function()
+            row.HoveredTitle:Set(row.Title)
+        end,
+
+        -- The mouse can enter the next row before it leaves this one
+        [Seam.OnEvent "MouseLeave"] = function()
+            if row.HoveredTitle:Get() == row.Title then
+                row.HoveredTitle:Set("")
+            end
+        end,
+
         [Seam.Children] = {
-            Scope:ListLayout({
-                Padding = UDim.new(0, 2),
+            Scope:Text({
+                Size = UDim2.new(TITLE_SCALE, -TITLE_GAP, 1, 0),
+                AutomaticSize = Enum.AutomaticSize.None,
+                Text = row.Title,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left,
+
+                TextColor3 = Scope:Computed(function(use)
+                    return if use(row.HoveredTitle) == row.Title then Jian.Styles.TextColor else Jian.Styles.TextColorMuted
+                end),
             }),
 
-            Header,
-            if editor.IsStacked then editor.Object else nil,
+            Scope:New("Frame", {
+                Position = UDim2.fromScale(TITLE_SCALE, 0),
+                Size = UDim2.new(1 - TITLE_SCALE, -BUTTONS_WIDTH, 1, 0),
+                BackgroundTransparency = 1,
+                [Seam.Children] = editor,
+            }),
+
+            clipboardButtons,
         },
     })
 end
@@ -400,7 +423,7 @@ end
 local function CreateValueRow(row : RowInfo, value : any) : Frame
     local Editor = GetEditorCreator(row.Instance, row.Property, value)(row, value)
 
-    return CreateRow(row, Editor, function()
+    return CreateRow(row, Editor, CreateClipboardButtons(row, function()
         return ReadProperty(row.Instance, row.Property)
     end, function(copiedValue)
         return CanPasteValue(row, value, copiedValue)
@@ -408,7 +431,7 @@ local function CreateValueRow(row : RowInfo, value : any) : Frame
         EditProperty(row.Title, row.Property, function()
             return copiedValue
         end)
-    end)
+    end))
 end
 
 local function EditCFrame(row : RowInfo, part : {[string] : any}, value : Vector3)
@@ -426,26 +449,23 @@ local function CreateCFrameRow(row : RowInfo, partName : string) : Frame
         EditCFrame(row, Part, value)
     end)
 
-    local Editor = {
-        IsStacked = true,
+    local Editor = row.Scope:VectorInput({
+        Size = EDITOR_SIZE,
+        Value = Vector,
+    })
 
-        Object = row.Scope:VectorInput({
-            Size = UDim2.new(1, 0, 0, 30),
-            Value = Vector,
-        }),
-    }
-
-    return CreateRow(row, Editor, function()
+    return CreateRow(row, Editor, CreateClipboardButtons(row, function()
         return Vector:Get()
     end, CanPasteVector, function(copiedValue)
         EditCFrame(row, Part, if typeof(copiedValue) == "CFrame" then Part.Get(copiedValue) else copiedValue)
-    end)
+    end))
 end
 
 -- Also returns the titles, which the search uses to know if any row is left
 local function CreateRows(scope : any, session : any, instance : any, searchText : any) : ({Frame}, {string})
     local Rows = {}
     local Titles = {}
+    local HoveredTitle = scope:Value("")
 
     for index, property in PropertyMaps.GetInspectorProperties(instance) do
         local Value = ReadProperty(instance, property)
@@ -458,6 +478,7 @@ local function CreateRows(scope : any, session : any, instance : any, searchText
             Title = property,
             LayoutOrder = index * 2,
             SearchText = searchText,
+            HoveredTitle = HoveredTitle,
         }
 
         if typeof(Value) ~= "CFrame" then
@@ -531,7 +552,7 @@ function PropertyInspector.Create(scope : any, properties : {[any] : any}) : Fra
 
         [Seam.Children] = {
             scope:ListLayout({
-                Padding = UDim.new(0, 6),
+                Padding = UDim.new(0, 0),
             }),
         },
     })
