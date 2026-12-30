@@ -11,8 +11,8 @@ Effect Designer Suite includes utility tools for copy-pasting properties, scalin
 ## Animate more with less
 Use animation indicators to create bezier curves and tweens for attachments and base parts so that you can animate meshes, trails, beams, and more.
 
-## Manage your assets
-Manage your saved textures, meshes, and sounds using the asset library. Plus, get almost 7000 open-source preset flipbooks and static textures collected together for you to start with.
+## Start from a preset
+Browse over 5,700 open-source flipbooks and static textures, sorted by category. Insert one as a new ParticleEmitter, or replace the texture on the ParticleEmitters, Beams, and Trails you have selected.
 
 ## Color beautifully
 Create custom color sequences in the Oklab color space, which has more transitions between keypoints, allowing for a more natural and pretty look to your effects.
