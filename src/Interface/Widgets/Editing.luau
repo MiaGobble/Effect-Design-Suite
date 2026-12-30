@@ -29,6 +29,7 @@ local States = require(Bin.Objects.States)
 local Seam = require(Bin.Packages.Seam)
 local EmitUtils = require(Interface.EmitUtils)
 local EffectOps = require(Interface.Modules.EffectOps)
+local EffectScaling = require(Interface.Modules.EffectScaling)
 
 local function CreateTargetText(scope : any, selection : any, count : any, noun : string, emptyText : string) : TextLabel
     return scope:Text({
@@ -43,33 +44,51 @@ local function CreateTargetText(scope : any, selection : any, count : any, noun 
     })
 end
 
-local function CreateResizePage(scope : any, selection : any) : {any}
+local function CreateMultiplierControls(scope : any, selection : any, layoutOrder : number, title : string, applyText : string, apply : (multiplier : number, instances : {Instance}) -> ()) : {any}
     local Multiplier = scope:Value(1)
 
     return {
-        CreateTargetText(scope, selection, selection.TexturedCount, "effect", "Select a ParticleEmitter, Beam, or Trail to resize."),
-
         scope:Slider({
-            LayoutOrder = 2,
-            Title = "Multiplier",
+            LayoutOrder = layoutOrder,
+            Title = title,
             Min = 0.5,
             Max = 2,
             Step = 0.1,
             Value = Multiplier,
             AllowOutOfRangeText = true,
-            Active = selection.HasTexturedSelection,
+            Active = selection.HasRawSelection,
         }),
 
         scope:TextButton({
-            LayoutOrder = 3,
+            LayoutOrder = layoutOrder + 1,
             Size = UDim2.new(1, 0, 0, 35),
-            Text = "Apply Resize",
-            Active = selection.HasTexturedSelection,
+            Text = applyText,
+            Active = selection.HasRawSelection,
 
             [Seam.OnEvent "Activated"] = function()
-                EffectOps.ApplyResizeMultiplier(Multiplier:Get(), States.CurrentlySelected:Get())
+                apply(Multiplier:Get(), States.RawSelection:Get())
             end,
         }),
+    }
+end
+
+local function CreateScalePage(scope : any, selection : any) : {any}
+    return {
+        scope:Text({
+            LayoutOrder = 1,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Active = false,
+
+            Text = scope:Computed(function(use)
+                local Count = use(selection.RawSelectionCount)
+
+                return if Count > 0 then `Applies to {selection.FormatCount(Count, "selected instance")} and everything inside, including parts` else "Select an effect to scale."
+            end),
+        }),
+
+        CreateMultiplierControls(scope, selection, 2, "Size", "Apply Size", EffectScaling.ApplySize),
+        CreateMultiplierControls(scope, selection, 4, "Speed", "Apply Speed", EffectScaling.ApplySpeed),
     }
 end
 
@@ -164,8 +183,8 @@ function Editing.Create(scope : any, selection : any) : DockWidgetPluginGui
             scope:Tabs({
                 Tabs = {
                     {
-                        Title = "Resize",
-                        Children = CreateResizePage(scope, selection),
+                        Title = "Scale",
+                        Children = CreateScalePage(scope, selection),
                     },
                     {
                         Title = "Math",

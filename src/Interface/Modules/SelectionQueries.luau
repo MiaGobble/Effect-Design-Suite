@@ -110,6 +110,10 @@ function SelectionQueries.Create(scope)
     local ParticleEmitterCount = CountSelected(scope, PARTICLE_CLASSES)
     local TexturedCount = CountSelected(scope, TEXTURE_CLASSES)
 
+    local RawSelectionCount = scope:Computed(function(use)
+        return #use(States.RawSelection)
+    end)
+
     local HasEditableSelection = scope:Computed(function(use)
         return #use(States.CurrentlySelected) > 0
     end)
@@ -139,7 +143,7 @@ function SelectionQueries.Create(scope)
         HasParticleEmitterSelection = IsPositive(scope, ParticleEmitterCount),
         HasTexturedSelection = IsPositive(scope, TexturedCount),
         ParticleEmitterCount = ParticleEmitterCount,
-        TexturedCount = TexturedCount,
+        RawSelectionCount = RawSelectionCount,
         SelectionSummary = SelectionSummary,
         FormatCount = FormatCount,
         GetInspectedInstance = SelectionQueries.GetInspectedInstance,
