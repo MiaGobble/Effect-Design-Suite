@@ -48,6 +48,7 @@ local ActivePlays = require(script:FindFirstChild("ActivePlays"))
 -- Variables
 local LatestEmitterPlays = setmetatable({}, {__mode = "k"})
 local MoverDriverStops = setmetatable({}, {__mode = "k"})
+local SoundCopies = setmetatable({}, {__mode = "k"})
 
 -- Get time from tween info
 local function GetTimeFromTweenInfo(tweenInfo : TweenInfo)
@@ -604,6 +605,7 @@ local function PlaySound(sound : Sound, widgetParentPayload : {any}) : number
     local TotalDuration = Delay + if Duration > 0 then Duration else sound.TimeLength / sound.PlaybackSpeed
 
     local NewSound = sound:Clone()
+    SoundCopies[NewSound] = true
     NewSound.Parent = sound.Parent or workspace
 
     local Thread = task.delay(Delay, function()
@@ -711,7 +713,8 @@ return function(bin : Instance, ignoreAllDescendants : boolean?) : number
 
     if not ignoreAllDescendants then
         for _, this : Instance in Descendants do
-            if not this:IsDescendantOf(workspace) then
+            -- An earlier play's sounds can still be in the effect
+            if SoundCopies[this] or not this:IsDescendantOf(workspace) then
                 continue
             end
     
