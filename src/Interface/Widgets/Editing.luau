@@ -160,8 +160,8 @@ local function CreatePathsPage(scope : any) : {any}
 
     return {
         scope:SettingRow({
-            Title = "Preview paths",
-            Description = "Shows the path of the selected animations in the viewport.",
+            Title = "Preview particle paths",
+            Description = "Shows where particles from the selected emitters go.",
             Value = States.IsPreviewingPaths,
         }),
     }

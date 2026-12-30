@@ -9,16 +9,9 @@ local Bin = Interface.Parent
 local Modules = Interface.Modules
 local States = require(Bin.Objects.States)
 local Seam = require(Bin.Packages.Seam)
-local AnimationIndicators = require(Modules.AnimationIndicators)
 local VfxApiInjection = require(Modules.VfxApiInjection)
 local WorldSpaceAcceleration = require(Modules.WorldSpaceAcceleration)
 local ChangeHistory = require(Modules.ChangeHistory)
-
-local function CreateIndicator(kind : string)
-    ChangeHistory.Record(`Create {kind} Animation`, function()
-        SelectionService:Set({AnimationIndicators.Create(States.RawSelection:Get()[1], kind)})
-    end)
-end
 
 local function InsertPlayEffect()
     ChangeHistory.Record("Insert PlayEffect Module", function()
@@ -140,22 +133,6 @@ function Advanced.Create(scope : any, selection : any) : DockWidgetPluginGui
         [Seam.Children] = {
             scope:ListSection({
                 LayoutOrder = 1,
-                Text = "Animation",
-                DefaultOpen = true,
-
-                [Seam.Children] = {
-                    CreateActionButton(scope, 1, "Create Bezier Animation", "Adds a bezier path animation to the selected instance.", HasSelection, function()
-                        CreateIndicator("Bezier")
-                    end),
-
-                    CreateActionButton(scope, 2, "Create Tween Animation", "Adds a tween animation to the selected instance.", HasSelection, function()
-                        CreateIndicator("Tween")
-                    end),
-                },
-            }),
-
-            scope:ListSection({
-                LayoutOrder = 2,
                 Text = "Programming",
                 DefaultOpen = true,
 
@@ -180,7 +157,7 @@ function Advanced.Create(scope : any, selection : any) : DockWidgetPluginGui
             }),
 
             scope:ListSection({
-                LayoutOrder = 3,
+                LayoutOrder = 2,
                 Text = "Behavior",
                 DefaultOpen = true,
 

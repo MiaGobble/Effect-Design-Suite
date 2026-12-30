@@ -4,7 +4,6 @@ local EmitUtils = {}
 EmitUtils.MIN_REPEAT_DELAY = 0.1
 
 local PATH_PREVIEW_FOLDER_NAME = "EffectDesignerSuitePathPreview"
-local PATH_PREVIEW_STEPS = 50
 
 -- Services
 local RunService = game:GetService("RunService")
@@ -17,7 +16,6 @@ local States = require(Objects:FindFirstChild("States"))
 local Packages = Bin:FindFirstChild("Packages")
 local Seam = require(Packages:FindFirstChild("Seam"))
 local Modules = script.Parent:FindFirstChild("Modules")
-local AnimationIndicators = require(Modules:FindFirstChild("AnimationIndicators"))
 local EffectTiming = require(Modules:FindFirstChild("EffectTiming"))
 local WorldSpaceAcceleration = require(Modules:FindFirstChild("WorldSpaceAcceleration"))
 
@@ -94,55 +92,6 @@ local function ClearPathPreview()
     end
 end
 
-local function DrawPathSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
-    local Delta = toPosition - fromPosition
-    local Length = Delta.Magnitude
-
-    if Length <= 0.001 then
-        return
-    end
-
-    local StartPart = Instance.new("Part")
-    StartPart.Name = "PathStart"
-    StartPart.Anchored = true
-    StartPart.CanCollide = false
-    StartPart.CanTouch = false
-    StartPart.CanQuery = false
-    StartPart.Transparency = 1
-    StartPart.Size = Vector3.new(0.1, 0.1, 0.1)
-    StartPart.CFrame = CFrame.new(fromPosition)
-    StartPart.Parent = parent
-
-    local EndPart = Instance.new("Part")
-    EndPart.Name = "PathEnd"
-    EndPart.Anchored = true
-    EndPart.CanCollide = false
-    EndPart.CanTouch = false
-    EndPart.CanQuery = false
-    EndPart.Transparency = 1
-    EndPart.Size = Vector3.new(0.1, 0.1, 0.1)
-    EndPart.CFrame = CFrame.new(toPosition)
-    EndPart.Parent = parent
-
-    local StartAttachment = Instance.new("Attachment")
-    StartAttachment.Parent = StartPart
-
-    local EndAttachment = Instance.new("Attachment")
-    EndAttachment.Parent = EndPart
-
-    local Beam = Instance.new("Beam")
-    Beam.Name = "PathSegment"
-    Beam.Attachment0 = StartAttachment
-    Beam.Attachment1 = EndAttachment
-    Beam.Width0 = 0.045
-    Beam.Width1 = 0.045
-    Beam.Color = ColorSequence.new(Color3.fromRGB(70, 180, 255))
-    Beam.Brightness = 2
-    Beam.LightEmission = 1
-    Beam.FaceCamera = true
-    Beam.Parent = parent
-end
-
 local function DrawPointMarker(position : Vector3, parent : Instance, name : string, color : Color3, size : number?)
     local MarkerSize = size or 0.22
     local Marker = Instance.new("Part")
@@ -157,25 +106,6 @@ local function DrawPointMarker(position : Vector3, parent : Instance, name : str
     Marker.Size = Vector3.new(MarkerSize, MarkerSize, MarkerSize)
     Marker.CFrame = CFrame.new(position)
     Marker.Parent = parent
-end
-
-local function DrawControlSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
-    local Delta = toPosition - fromPosition
-    if Delta.Magnitude <= 0.001 then
-        return
-    end
-
-    local Part = Instance.new("Part")
-    Part.Name = "ControlSegment"
-    Part.Anchored = true
-    Part.CanCollide = false
-    Part.CanTouch = false
-    Part.CanQuery = false
-    Part.Material = Enum.Material.Neon
-    Part.Color = Color3.fromRGB(255, 190, 75)
-    Part.Size = Vector3.new(0.05, 0.05, Delta.Magnitude)
-    Part.CFrame = CFrame.lookAt(fromPosition, toPosition) * CFrame.new(0, 0, -Delta.Magnitude * 0.5)
-    Part.Parent = parent
 end
 
 local function DrawParticlePathSegment(fromPosition : Vector3, toPosition : Vector3, parent : Instance)
@@ -524,58 +454,6 @@ local function BuildParticleEmitterPathPreview(emitter : ParticleEmitter, parent
     end
 end
 
-local function EvaluateBezier(controlPoints : {Vector3}, t : number)
-    local Working = table.clone(controlPoints)
-
-    while #Working > 1 do
-        local NextWorking = {}
-
-        for index = 1, #Working - 1 do
-            table.insert(NextWorking, Working[index]:Lerp(Working[index + 1], t))
-        end
-
-        Working = NextWorking
-    end
-
-    return Working[1]
-end
-
-local function BuildIndicatorPathPreview(indicator : StringValue, parent : Instance)
-    local Points = {}
-
-    for _, point in AnimationIndicators.GetPath(indicator) do
-        table.insert(Points, point.Position)
-    end
-
-    if #Points == 0 then
-        return
-    end
-
-    DrawPointMarker(Points[1], parent, "OriginMarker", Color3.fromRGB(95, 210, 255))
-    DrawPointMarker(Points[#Points], parent, "TargetMarker", Color3.fromRGB(120, 255, 130))
-
-    if #Points == 2 then
-        DrawPathSegment(Points[1], Points[2], parent)
-        return
-    end
-
-    for index = 2, #Points do
-        DrawControlSegment(Points[index - 1], Points[index], parent)
-
-        if index < #Points then
-            DrawPointMarker(Points[index], parent, "MidpointMarker", Color3.fromRGB(255, 205, 90))
-        end
-    end
-
-    local Last = Points[1]
-
-    for step = 1, PATH_PREVIEW_STEPS do
-        local Current = EvaluateBezier(Points, step / PATH_PREVIEW_STEPS)
-        DrawPathSegment(Last, Current, parent)
-        Last = Current
-    end
-end
-
 local function GetPathPreviewInstanceId(instance : Instance)
     local ExistingId = PathPreviewInstanceIds[instance]
     if ExistingId then
@@ -585,19 +463,6 @@ local function GetPathPreviewInstanceId(instance : Instance)
     NextPathPreviewInstanceId += 1
     PathPreviewInstanceIds[instance] = NextPathPreviewInstanceId
     return NextPathPreviewInstanceId
-end
-
-local function GetIndicatorPathSignature(indicator : StringValue)
-    local Values = {
-        "Indicator",
-        tostring(GetPathPreviewInstanceId(indicator)),
-    }
-
-    for _, point in AnimationIndicators.GetPath(indicator) do
-        table.insert(Values, tostring(point.Position))
-    end
-
-    return table.concat(Values, "|")
 end
 
 local function GetParticlePathSignature(emitter : ParticleEmitter)
@@ -657,18 +522,9 @@ local function RefreshPathPreview()
             Seen[candidate] = true
             table.insert(Entries, {
                 Instance = candidate,
-                Kind = "ParticleEmitter",
                 Signature = GetParticlePathSignature(candidate),
             })
         end
-    end
-
-    for _, indicator in AnimationIndicators.FindAll(Candidates) do
-        table.insert(Entries, {
-            Instance = indicator,
-            Kind = "Indicator",
-            Signature = GetIndicatorPathSignature(indicator),
-        })
     end
 
     table.sort(Entries, function(left, right)
@@ -689,11 +545,7 @@ local function RefreshPathPreview()
     LastPathPreviewSignature = CombinedSignature
     ClearPathPreview()
     for _, entry in Entries do
-        if entry.Kind == "ParticleEmitter" then
-            BuildParticleEmitterPathPreview(entry.Instance, Folder)
-        else
-            BuildIndicatorPathPreview(entry.Instance, Folder)
-        end
+        BuildParticleEmitterPathPreview(entry.Instance, Folder)
     end
 end
 

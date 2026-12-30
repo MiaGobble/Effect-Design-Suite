@@ -201,14 +201,9 @@ local function BindRepeatEmit(scope : any)
 end
 
 -- Closing the Core window hides the bar, so it stays out of the way of other work
-function ViewportBar.Create(scope : any, selection : any, coreWidget : DockWidgetPluginGui) : ScreenGui
-    local IsCoreOpen = scope:Value(coreWidget.Enabled)
+function ViewportBar.Create(scope : any, selection : any) : ScreenGui
     local IsPerformanceOpen = scope:Value(false)
     local Report = PerformancePanel.BindReport(scope)
-
-    Seam.New(coreWidget, {
-        [Seam.FollowProperty "Enabled"] = IsCoreOpen,
-    })
 
     BindRepeatEmit(scope)
 
@@ -219,7 +214,7 @@ function ViewportBar.Create(scope : any, selection : any, coreWidget : DockWidge
         Parent = CoreGui,
 
         Enabled = scope:Computed(function(use)
-            return use(IsCoreOpen) and use(selection.HasEffectSelection)
+            return use(States.IsCoreOpen) and use(selection.HasEffectSelection)
         end),
 
         [Seam.Children] = {

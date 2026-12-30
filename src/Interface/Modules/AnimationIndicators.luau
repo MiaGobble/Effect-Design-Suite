@@ -1,5 +1,12 @@
 local AnimationIndicators = {}
 
+-- Types
+export type Point = {
+    Title : string,
+    Object : any,
+    IsMidpoint : boolean,
+}
+
 -- Constants
 const INDICATOR_NAME = "AnimationIndicator"
 const ORIGIN_NAME = "Origin"
@@ -7,6 +14,7 @@ const TARGET_NAME = "Target"
 const MOVER_NAME = "Mover"
 const MIDPOINT_NAME = "Midpoint"
 const MIDPOINT_PATTERN = `^{MIDPOINT_NAME}(%d*)$`
+const MINIMUM_START_DISTANCE = 6
 
 AnimationIndicators.DEFAULTS = {
     DelayTime = 0,
@@ -65,13 +73,14 @@ local function IsPathPoint(instance : Instance) : boolean
     return instance.Name == ORIGIN_NAME or instance.Name == TARGET_NAME or instance.Name == MOVER_NAME or GetMidpointIndex(instance) ~= nil
 end
 
-local function EnsureAttachment(parent : Instance, name : string)
+local function EnsureAttachment(parent : Instance, name : string, cframe : CFrame?)
     if parent:FindFirstChild(name) then
         return
     end
 
     local Attachment = Instance.new("Attachment")
     Attachment.Name = name
+    Attachment.CFrame = cframe or CFrame.identity
     Attachment.Parent = parent
 end
 
@@ -115,6 +124,21 @@ function AnimationIndicators.FindAll(instances : {Instance}) : {StringValue}
     return Indicators
 end
 
+function AnimationIndicators.GetHosts(instances : {Instance}) : {Instance}
+    local Hosts = {}
+
+    for _, instance in instances do
+        local Indicator = AnimationIndicators.Find(instance)
+        local Host = if Indicator then Indicator.Parent else instance
+
+        if (Indicator or GetWorldCFrame(instance)) and not table.find(Hosts, Host) then
+            table.insert(Hosts, Host)
+        end
+    end
+
+    return Hosts
+end
+
 -- The type is the value of the indicator itself, and the other settings are inside it
 function AnimationIndicators.GetSettingObject(indicator : Instance, name : string) : any
     return if name == "Type" then indicator else indicator:FindFirstChild(name)
@@ -137,72 +161,101 @@ function AnimationIndicators.Write(indicator : Instance, name : string, value : 
 end
 
 -- Empty when the origin or target is missing, because PlayEffect doesn't play the animation then
-function AnimationIndicators.GetPath(indicator : StringValue) : {CFrame}
+function AnimationIndicators.GetPoints(indicator : StringValue) : {Point}
     local Host = indicator.Parent
-    local Origin = Host and GetWorldCFrame(Host:FindFirstChild(ORIGIN_NAME))
-    local Target = Host and GetWorldCFrame(Host:FindFirstChild(TARGET_NAME))
+    local Origin = Host and Host:FindFirstChild(ORIGIN_NAME)
+    local Target = Host and Host:FindFirstChild(TARGET_NAME)
 
-    if not Origin or not Target then
+    if not GetWorldCFrame(Origin) or not GetWorldCFrame(Target) then
         return {}
     end
 
-    local Path = {Origin}
+    local Points = {{Title = "Start", Object = Origin, IsMidpoint = false}}
 
     if indicator.Value == "Bezier" then
-        for _, midpoint in GetMidpoints(Host) do
-            table.insert(Path, GetWorldCFrame(midpoint))
+        for index, midpoint in GetMidpoints(Host) do
+            table.insert(Points, {Title = `{MIDPOINT_NAME} {index}`, Object = midpoint, IsMidpoint = true})
         end
     end
 
-    table.insert(Path, Target)
+    table.insert(Points, {Title = "End", Object = Target, IsMidpoint = false})
 
-    return Path
+    return Points
 end
 
+function AnimationIndicators.ArePointsEqual(left : Point, right : Point) : boolean
+    return left.Title == right.Title and left.Object == right.Object
+end
+
+function AnimationIndicators.GetPositions(points : {Point}) : {Vector3}
+    local Positions = {}
+
+    for _, point in points do
+        table.insert(Positions, (GetWorldCFrame(point.Object) :: CFrame).Position)
+    end
+
+    return Positions
+end
+
+-- The first midpoint goes above the path, so the curve is visible right away
 function AnimationIndicators.AddMidpoint(indicator : StringValue) : Attachment
     local Host = indicator.Parent :: Instance
-    local Path = AnimationIndicators.GetPath(indicator)
+    local Points = AnimationIndicators.GetPoints(indicator)
     local Midpoints = GetMidpoints(Host)
     local LastMidpoint = Midpoints[#Midpoints]
-    local Index = if LastMidpoint then GetMidpointIndex(LastMidpoint) + 1 else 1
 
     local Midpoint = Instance.new("Attachment")
-    Midpoint.Name = `{MIDPOINT_NAME}{Index}`
+    Midpoint.Name = `{MIDPOINT_NAME}{if LastMidpoint then GetMidpointIndex(LastMidpoint) + 1 else 1}`
     Midpoint.Parent = Host
 
-    if #Path >= 2 then
-        Midpoint.WorldCFrame = Path[#Path - 1]:Lerp(Path[#Path], 0.5)
+    if #Points >= 2 then
+        local Previous = GetWorldCFrame(Points[#Points - 1].Object) :: CFrame
+        local Target = GetWorldCFrame(Points[#Points].Object) :: CFrame
+        local Height = if LastMidpoint then 0 else (Target.Position - Previous.Position).Magnitude / 2
+
+        Midpoint.WorldCFrame = Previous:Lerp(Target, 0.5) + Vector3.yAxis * Height
     end
 
     return Midpoint
 end
 
-function AnimationIndicators.Create(parent : Instance, kind : string) : Instance
-    local Existing = parent:FindFirstChild(INDICATOR_NAME)
+-- Numbers the other midpoints again, so their names match the order they play in
+function AnimationIndicators.RemoveMidpoint(midpoint : Instance)
+    local Host = midpoint.Parent :: Instance
+    midpoint.Parent = nil
 
-    if Existing then
-        return Existing
+    for index, other in GetMidpoints(Host) do
+        other.Name = `{MIDPOINT_NAME}{index}`
+    end
+end
+
+-- Keeps the settings and points that already exist, so it also changes the kind and adds back missing points
+function AnimationIndicators.Apply(host : any, kind : string) : StringValue
+    local Indicator = host:FindFirstChild(INDICATOR_NAME)
+    local Size = if host:IsA("BasePart") then host.Size else Vector3.zero
+
+    if Indicator == nil then
+        Indicator = Instance.new("StringValue")
+        Indicator.Name = INDICATOR_NAME
+
+        for name, value in AnimationIndicators.DEFAULTS do
+            CreateSetting(Indicator, name, value)
+        end
+
+        Indicator.Parent = host
     end
 
-    local Indicator = Instance.new("StringValue")
-    Indicator.Name = INDICATOR_NAME
     Indicator.Value = kind
 
-    for name, value in AnimationIndicators.DEFAULTS do
-        CreateSetting(Indicator, name, value)
+    if not host:IsA("BasePart") then
+        EnsureAttachment(host, MOVER_NAME)
     end
 
-    Indicator.Parent = parent
+    EnsureAttachment(host, ORIGIN_NAME)
+    EnsureAttachment(host, TARGET_NAME, CFrame.new(0, 0, -math.max(Size.Magnitude * 2, MINIMUM_START_DISTANCE)))
 
-    if not parent:IsA("BasePart") then
-        EnsureAttachment(parent, MOVER_NAME)
-    end
-
-    EnsureAttachment(parent, ORIGIN_NAME)
-    EnsureAttachment(parent, TARGET_NAME)
-
-    if kind == "Bezier" then
-        EnsureAttachment(parent, `{MIDPOINT_NAME}1`)
+    if kind == "Bezier" and #GetMidpoints(host) == 0 then
+        AnimationIndicators.AddMidpoint(Indicator)
     end
 
     return Indicator

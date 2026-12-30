@@ -5,12 +5,14 @@ local Modules = script.Modules
 local Widgets = script.Widgets
 local SelectionQueries = require(Modules.SelectionQueries)
 local EditorSession = require(Modules.EditorSession)
+local AnimationSelection = require(Modules.AnimationSelection)
 local Library = require(Modules.Library)
 local Core = require(Widgets.Core)
 local Editing = require(Widgets.Editing)
 local Advanced = require(Widgets.Advanced)
 local Presets = require(Widgets.Presets)
 local Timeline = require(Widgets.Timeline)
+local AnimationGuides = require(Widgets.AnimationGuides)
 local ViewportBar = require(Widgets.ViewportBar)
 local ColorPicker = require(Widgets.ColorPicker)
 local CurveEditor = require(Widgets.CurveEditor)
@@ -19,6 +21,7 @@ local ColorSequence = require(Widgets.ColorSequence)
 function Interface:Init(scope : any) : {[string] : DockWidgetPluginGui}
     local Selection = SelectionQueries.Create(scope)
     local Session = EditorSession.Create(scope)
+    local Animations = AnimationSelection.Create(scope)
 
     Library.Refresh()
     ColorPicker.Create(scope, Session)
@@ -32,11 +35,11 @@ function Interface:Init(scope : any) : {[string] : DockWidgetPluginGui}
         Timeline = Timeline.Create(scope),
     }
 
-    local CoreWidget = Core.Create(scope, Session, Selection, Tools)
-    ViewportBar.Create(scope, Selection, CoreWidget)
+    ViewportBar.Create(scope, Selection)
+    AnimationGuides.Create(scope, Animations)
 
     return {
-        Core = CoreWidget,
+        Core = Core.Create(scope, Session, Selection, Animations, Tools),
         Editing = Tools.Editing,
         Advanced = Tools.Advanced,
         Presets = Tools.Presets,
