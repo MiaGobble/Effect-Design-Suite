@@ -42,6 +42,7 @@ local Bezier = require(script:FindFirstChild("Bezier"))
 
 -- Variables
 local ActiveTasks = {}
+local EmitterStopTasks = {}
 local ActiveMoverDrivers = setmetatable({}, {__mode = "k"})
 local ActiveMoverRestores = setmetatable({}, {__mode = "k"})
 
@@ -579,9 +580,15 @@ local function PlayEffect(this : Instance, bin : Instance, widgetParentPayload :
             this:Emit(this:GetAttribute(ATTRIBUTE_EMIT_COUNT) or 1)
 
             if (this:GetAttribute(ATTRIBUTE_EMIT_DURATION) or 0) > 0 then
+                -- An earlier play would otherwise stop this one too soon
+                if EmitterStopTasks[this] then
+                    task.cancel(EmitterStopTasks[this])
+                end
+
                 this.Enabled = true
 
-                task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DURATION), function()
+                EmitterStopTasks[this] = task.delay(this:GetAttribute(ATTRIBUTE_EMIT_DURATION), function()
+                    EmitterStopTasks[this] = nil
                     this.Enabled = false
                 end)
             end
